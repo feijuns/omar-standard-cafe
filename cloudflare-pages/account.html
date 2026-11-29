@@ -61,13 +61,14 @@
     <section id="memberPanel" hidden>
       <div class="panel">
         <h2 id="memberName"></h2>
+        <p class="muted" id="memberNumber"></p>
         <p>以下顯示此 LINE 帳號最近 100 筆有效訂單。</p>
         <p class="muted">訂單已收到不代表已完成付款。付款、出貨進度或訂單修改，請聯繫店家確認。</p>
         <div class="actions"><button type="button" id="refreshOrders">重新整理訂單</button><button type="button" id="logoutButton">登出</button></div>
       </div>
       <div id="orders" aria-live="polite"></div>
     </section>
-    <p class="notice muted">先前以訪客身分建立的訂單不會自動加入會員紀錄；如需查詢，請提供訂單編號，<a href="https://lin.ee/x9bLHkF" target="_blank" rel="noopener noreferrer">聯繫官方 LINE</a>。</p>
+    <p class="notice muted">如需連結原本的顧客資料與歷史訂單，請提供會員編號，<a href="https://lin.ee/x9bLHkF" target="_blank" rel="noopener noreferrer">聯繫官方 LINE</a>，由店家核對身分並綁定。歷史訂單會顯示店家核對後開放的明細。</p>
     <details><summary>會員資料使用說明</summary><p>登入時取得 LINE 帳號識別碼與顯示名稱，用於建立會員及識別本人訂單。訂購時填寫的收件資料用於聯繫、付款核對與配送。若需更正會員資料或提出資料處理需求，請透過官方 LINE 聯繫店家。</p></details>
   </main>
 <script>
@@ -94,7 +95,7 @@ async function loadSession() {
   try {
     const response=await fetch('/api/member/session',{cache:'no-store'}),result=await response.json();
     if(!response.ok)throw new Error(result.error||'無法確認登入狀態，請重新整理。');
-    if(result.member){byId('memberName').textContent=result.member.displayName+'，你好';byId('memberPanel').hidden=false;byId('message').textContent='';await loadOrders();}
+    if(result.member){byId('memberName').textContent=result.member.displayName+'，你好';byId('memberNumber').textContent='會員編號：'+result.member.memberId;byId('memberPanel').hidden=false;byId('message').textContent='';await loadOrders();}
     else{
       byId('loginPanel').hidden=false;byId('loginButton').hidden=!result.lineConfigured;byId('loginUnavailable').hidden=result.lineConfigured;
       byId('message').textContent=loginResult==='failed'?'LINE 登入未完成，請再試一次。':result.lineConfigured?'請使用 LINE 登入以查看你的訂單。':'會員登入準備中。';

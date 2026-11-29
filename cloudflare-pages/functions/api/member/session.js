@@ -6,7 +6,7 @@ export async function onRequestGet({request,env}) {
     if (!token) return json({ok:true,member:null,lineConfigured:lineConfigured(env)});
     await ensureMembers(env.DB);
     const member = await getMember(request,env.DB);
-    return json({ok:true,member:member ? {displayName:member.display_name} : null,lineConfigured:lineConfigured(env)},200,member ? {} : {'set-cookie':cookie(SESSION_COOKIE,'',0)});
+    return json({ok:true,member:member ? {displayName:member.display_name,memberId:member.id} : null,lineConfigured:lineConfigured(env)},200,member ? {} : {'set-cookie':cookie(SESSION_COOKIE,'',0)});
   } catch { return json({error:'暫時無法確認會員登入狀態，請稍後重試。'},503); }
 }
 

@@ -1,4 +1,5 @@
 import { ensureMembers, getMember, json } from '../../../lib/members.js';
+import { ensureBindings, historyForMember } from '../../../lib/member-bindings.js';
 
 export async function onRequestGet({request,env}) {
   try {
@@ -14,13 +15,15 @@ export async function onRequestGet({request,env}) {
         SELECT orders.id FROM orders JOIN member_orders ON member_orders.order_id = orders.id
         WHERE member_orders.member_id = ? ORDER BY orders.created_at DESC LIMIT 100)
       ORDER BY order_items.id`).bind(member.id,member.id).all();
-    return json({ok:true,orders:(result.results || []).map(order=>({
+    const nativeOrders=(result.results || []).map(order=>({
       id:order.id,createdAt:order.created_at,customerName:order.customer_name,
       recipientName:order.recipient_name || order.customer_name,
       shippingMethod:order.shipping_method,paymentMethod:order.payment_method,
       subtotal:order.subtotal,shippingFee:order.shipping_fee,total:order.total,
       note:order.note || '',
       items:(items.results || []).filter(item=>item.order_id===order.id).map(item=>({name:item.product_name,variant:item.variant,quantity:item.quantity,unitPrice:item.unit_price,lineTotal:item.line_total})),
-    }))});
+    }));
+    await ensureBindings(env.DB);
+    return json({ok:true,orders:await historyForMember(env.DB,member.id,nativeOrders)});
   } catch { return json({error:'暫時無法讀取訂單，請稍後重試。'},503); }
 }
