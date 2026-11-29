@@ -866,6 +866,19 @@ th {
   .variant-grid { grid-template-columns: 1fr; }
   .section-heading { align-items: start; flex-direction: column; }
 }
+.order-action { position: sticky; left: 0; background: #fff; z-index: 2; }
+.order-action button { min-height: 40px; font-size: 14px; }
+.danger-button { color: #9b2929; border: 1px solid #b65a5a; background: #fff; border-radius: 6px; padding: 8px 12px; }
+.order-tools { display: flex; flex-wrap: wrap; gap: 12px; padding: 14px; align-items: end; }
+.order-tools label { display: grid; gap: 6px; color: var(--ink); font-size: 14px; }
+.order-tools input { min-width: 240px; }
+dialog { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+dialog p { white-space: pre-line; line-height: 1.7; margin: 16px 0; overflow-wrap: anywhere; }
+dialog label { display: grid; gap: 8px; font-size: 14px; }
+#reasonLabel[hidden] { display: none; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: end; margin-top: 20px; }
+button:disabled { cursor: wait; opacity: .55; }
 </style>
 </head>
 <body>
@@ -896,10 +909,16 @@ th {
           <button type="button" id="notifyPreview">重新整理</button>
         </div>
       </div>
+      <div class="order-tools">
+        <label>訂單範圍<select id="orderView"><option value="active">有效訂單</option><option value="deleted">已刪除訂單（可復原）</option></select></label>
+        <label>搜尋訂單<input type="search" id="orderSearch" placeholder="訂單編號、姓名或電話" /></label>
+        <span id="orderCount" role="status"></span>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
+              <th class="order-action">整筆訂單操作</th>
               <th>訂單編號</th>
               <th>訂單時間</th>
               <th>訂購人姓名</th>
@@ -927,7 +946,7 @@ th {
             </tr>
           </thead>
           <tbody id="adminRows">
-            <tr><td colspan="24">目前尚無訂單</td></tr>
+            <tr><td colspan="25">目前尚無訂單</td></tr>
           </tbody>
         </table>
       </div>
@@ -935,10 +954,32 @@ th {
   </main>
 
   <div class="toast" id="toast"></div>
+  <dialog id="orderActionDialog" aria-labelledby="orderActionTitle">
+    <form id="orderActionForm">
+      <h2 id="orderActionTitle">刪除整筆訂單</h2>
+      <p id="orderActionSummary"></p>
+      <label id="reasonLabel">刪除原因<textarea id="deleteReason" maxlength="500" required placeholder="例如：客人重複下單，保留另一筆訂單"></textarea></label>
+      <p id="actionError" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="quiet-button" id="cancelOrderAction">取消</button>
+        <button type="submit" class="danger-button" id="confirmOrderAction">確認刪除</button>
+      </div>
+    </form>
+  </dialog>
 
 <script>
 const headers = ["訂單編號","訂單時間","訂購人姓名","訂購人電話","訂購人 Email","收件人姓名","收件人電話","商品名稱","規格","數量","單價","金額","售出金額","配送方式","配送資料","付款方式","備註","商品小計","運費","訂單總計","發票號碼","發票金額","收款日期","是否已出貨"];
 let orderRows = [];
+let selectedOrderId = "";
+let selectedRestore = false;
+let actionPending = false;
+let loadSequence = 0;
+
+function visibleRows() {
+  const query = document.getElementById("orderSearch").value.trim().toLowerCase();
+  const matched = new Set(orderRows.filter(row => ["訂單編號", "訂購人姓名", "訂購人電話", "收件人姓名", "收件人電話"].some(key => String(row[key] || "").toLowerCase().includes(query))).map(row => row["訂單編號"]));
+  return orderRows.filter(row => matched.has(row["訂單編號"]));
+}
 
 function showToast(message) {
   const toast = document.getElementById("toast");
@@ -973,36 +1014,52 @@ function authHeaders() {
 
 function renderRows() {
   const body = document.getElementById("adminRows");
-  if (!orderRows.length) {
-    body.innerHTML = '<tr><td colspan="24">目前尚無訂單</td></tr>';
+  const rows = visibleRows();
+  const deleted = document.getElementById("orderView").value === "deleted";
+  document.getElementById("orderCount").textContent = `${new Set(rows.map(row => row["訂單編號"])).size} 筆訂單`;
+  document.getElementById("downloadPreview").disabled = deleted;
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="25">' + (deleted ? '沒有符合條件的已刪除訂單' : '沒有符合條件的有效訂單') + '</td></tr>';
     return;
   }
-  body.innerHTML = orderRows.map(function(row) {
-    return '<tr>' + headers.map(function(header) {
+  const seen = new Set();
+  body.innerHTML = rows.map(function(row) {
+    const id = row["訂單編號"];
+    const action = seen.has(id) ? '' : '<button type="button" class="' + (deleted ? 'quiet-button' : 'danger-button') + '" data-order-id="' + escapeHtml(id) + '">' + (deleted ? '復原整筆' : '刪除整筆') + '</button>';
+    seen.add(id);
+    return '<tr><td class="order-action">' + action + '</td>' + headers.map(function(header) {
       return '<td>' + escapeHtml(row[header] || "") + '</td>';
     }).join("") + '</tr>';
   }).join("");
 }
 
 async function loadOrders() {
+  const sequence = ++loadSequence;
   const body = document.getElementById("adminRows");
-  body.innerHTML = '<tr><td colspan="24">讀取訂單中...</td></tr>';
+  orderRows = [];
+  document.getElementById("downloadPreview").disabled = true;
+  body.innerHTML = '<tr><td colspan="25">讀取訂單中...</td></tr>';
   try {
-    const response = await fetch("/api/admin/orders", { headers: authHeaders() });
+    const view = document.getElementById("orderView").value;
+    const response = await fetch("/api/admin/orders?view=" + view, { headers: authHeaders(), cache: "no-store" });
     const result = await response.json().catch(function() { return {}; });
+    if (sequence !== loadSequence) return;
     if (!response.ok) throw new Error(result.error || "無法讀取訂單資料");
     orderRows = result.rows || [];
     renderRows();
     showToast("訂單資料已更新");
   } catch (error) {
+    if (sequence !== loadSequence) return;
     orderRows = [];
-    body.innerHTML = '<tr><td colspan="24">' + escapeHtml(error.message) + '</td></tr>';
+    document.getElementById("orderCount").textContent = "";
+    body.innerHTML = '<tr><td colspan="25">' + escapeHtml(error.message) + '</td></tr>';
     showToast(error.message);
   }
 }
 
 function downloadCsv() {
-  const rows = [headers].concat(orderRows.map(function(row) {
+  if (document.getElementById("orderView").value !== "active") return;
+  const rows = [headers].concat(visibleRows().map(function(row) {
     return headers.map(function(header) { return row[header] || ""; });
   }));
   const csv = rows.map(function(row) { return row.map(csvCell).join(","); }).join("\n");
@@ -1016,6 +1073,57 @@ function downloadCsv() {
 }
 
 document.getElementById("downloadPreview").addEventListener("click", downloadCsv);
+document.getElementById("orderView").addEventListener("change", loadOrders);
+document.getElementById("orderSearch").addEventListener("input", renderRows);
+document.getElementById("adminRows").addEventListener("click", function(event) {
+  const button = event.target.closest("button[data-order-id]");
+  if (!button) return;
+  selectedOrderId = button.dataset.orderId;
+  selectedRestore = document.getElementById("orderView").value === "deleted";
+  const rows = orderRows.filter(row => row["訂單編號"] === selectedOrderId);
+  if (!rows.length) return;
+  const first = rows[0];
+  document.getElementById("orderActionTitle").textContent = selectedRestore ? "復原整筆訂單" : "刪除整筆訂單";
+  document.getElementById("orderActionSummary").textContent = `訂單：${selectedOrderId}\n時間：${first["訂單時間"]}\n訂購人：${first["訂購人姓名"]}\n總計：${first["訂單總計"]} 元\n\n` + rows.map(row => `${row["商品名稱"]} / ${row["規格"]} × ${row["數量"]}`).join("\n") + (selectedRestore ? "\n\n復原後將重新列入有效訂單及 CSV 匯出。" : "\n\n整筆商品會移至已刪除訂單，可隨時復原；不再列入有效訂單及 CSV 匯出。此操作不會退款。若已匯入整合平台，請另外核對該筆紀錄。");
+  document.getElementById("reasonLabel").hidden = selectedRestore;
+  if (selectedRestore) document.getElementById("orderActionSummary").textContent += `\n\n刪除時間：${first["刪除時間"] || ""}\n刪除原因：${first["刪除原因"] || ""}`;
+  document.getElementById("deleteReason").required = !selectedRestore;
+  document.getElementById("deleteReason").value = "";
+  document.getElementById("actionError").textContent = "";
+  document.getElementById("confirmOrderAction").textContent = selectedRestore ? "確認復原" : "確認刪除整筆";
+  document.getElementById("orderActionDialog").showModal();
+});
+document.getElementById("cancelOrderAction").addEventListener("click", () => {
+  if (!actionPending) document.getElementById("orderActionDialog").close();
+});
+document.getElementById("orderActionDialog").addEventListener("cancel", event => {
+  if (actionPending) event.preventDefault();
+});
+document.getElementById("orderActionForm").addEventListener("submit", async function(event) {
+  event.preventDefault();
+  if (actionPending) return;
+  actionPending = true;
+  document.getElementById("confirmOrderAction").disabled = true;
+  document.getElementById("cancelOrderAction").disabled = true;
+  try {
+    const response = await fetch("/api/admin/orders", {
+      method: selectedRestore ? "PATCH" : "DELETE",
+      headers: { ...authHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ orderId: selectedOrderId, reason: document.getElementById("deleteReason").value }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || "訂單操作失敗");
+    document.getElementById("orderActionDialog").close();
+    await loadOrders();
+    showToast(selectedRestore ? "整筆訂單已復原" : "整筆訂單已移至已刪除訂單");
+  } catch (error) {
+    document.getElementById("actionError").textContent = error.message;
+  } finally {
+    actionPending = false;
+    document.getElementById("confirmOrderAction").disabled = false;
+    document.getElementById("cancelOrderAction").disabled = false;
+  }
+});
 document.getElementById("notifyPreview").addEventListener("click", function() {
   loadOrders();
 });
