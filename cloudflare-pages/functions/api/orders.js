@@ -1,8 +1,11 @@
+import { SESSION_COOKIE, ensureMembers, getMember, hash, readCookie } from '../../lib/members.js';
+
 function json(data, init = {}) {
   return new Response(JSON.stringify(data), {
     ...init,
     headers: {
       "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
       ...(init.headers || {}),
     },
   });
@@ -114,10 +117,11 @@ function validateOrder(order) {
   return "";
 }
 
-async function saveOrder(env, order) {
+async function saveOrder(env, order, member, submission) {
   if (!env.DB) throw new Error("Cloudflare D1 尚未設定，請確認 DB binding。");
 
   const inserts = [
+    env.DB.prepare('INSERT INTO order_submissions (key_hash,payload_hash,member_id,order_id,created_at) VALUES (?,?,?,?,?)').bind(submission.keyHash,submission.payloadHash,member?.id || '',order.id,order.createdAt),
     env.DB.prepare(`
       INSERT INTO orders (
         id, created_at, customer_name, customer_title, customer_phone, customer_email, customer_line,
@@ -157,7 +161,19 @@ async function saveOrder(env, order) {
     )),
   ];
 
+  if (member) inserts.push(env.DB.prepare('INSERT INTO member_orders (order_id,member_id) VALUES (?,?)').bind(order.id,member.id));
   await env.DB.batch(inserts);
+}
+
+async function repeatedSubmission(env, submission, member) {
+  const existing = await env.DB.prepare('SELECT * FROM order_submissions WHERE key_hash = ?').bind(submission.keyHash).first();
+  if (!existing) return null;
+  if (existing.payload_hash !== submission.payloadHash || existing.member_id !== (member?.id || '')) {
+    return json({error:'這次送出內容或登入狀態已改變，請重新整理並確認訂單。'},{status:409});
+  }
+  const order = await env.DB.prepare('SELECT id,total FROM orders WHERE id = ?').bind(existing.order_id).first();
+  if (!order) return json({error:'這筆訂單已移除，請重新整理並確認後再訂購。'},{status:409});
+  return json({ok:true,orderId:order.id,total:order.total,replayed:true,memberOrder:Boolean(member),lineNotificationSent:false});
 }
 
 function lineOrderMessage(order) {
@@ -235,12 +251,28 @@ async function sendLineOrderNotification(order, env) {
 
 export async function onRequestPost(context) {
   try {
+    const origin = context.request.headers.get('origin');
+    if (origin && origin !== new URL(context.request.url).origin) return json({error:'請從本站送出訂單。'},{status:403});
     const input = await context.request.json();
     const order = normalizeOrder(input);
     const validation = validateOrder(order);
     if (validation) return json({ error: validation }, { status: 400 });
 
-    await saveOrder(context.env, order);
+    await ensureMembers(context.env.DB);
+    const member = await getMember(context.request,context.env.DB);
+    if (readCookie(context.request,SESSION_COOKIE) && !member) return json({error:'會員登入已到期，請重新登入後再送出訂單。'},{status:401});
+    const key = context.request.headers.get('idempotency-key') || crypto.randomUUID();
+    if (!/^[A-Za-z0-9-]{16,128}$/.test(key)) return json({error:'請重新整理訂購頁面後再試。'},{status:400});
+    const {id: ignoredId, createdAt: ignoredTime, ...orderContent} = order;
+    const submission = {keyHash:await hash(key),payloadHash:await hash(JSON.stringify(orderContent))};
+    const previous = await repeatedSubmission(context.env,submission,member);
+    if (previous) return previous;
+    try { await saveOrder(context.env,order,member,submission); }
+    catch (error) {
+      const concurrent = await repeatedSubmission(context.env,submission,member);
+      if (concurrent) return concurrent;
+      throw error;
+    }
 
     const lineResult = await sendLineOrderNotification(order, context.env);
     if (lineResult.warning && lineResult.enabled) console.error(lineResult.warning);
@@ -249,6 +281,7 @@ export async function onRequestPost(context) {
       ok: true,
       orderId: order.id,
       total: order.totals.total,
+      memberOrder: Boolean(member),
       lineNotificationEnabled: lineResult.enabled,
       lineNotificationSent: lineResult.sent,
       lineNotificationWarning: lineResult.sent || !lineResult.enabled ? "" : "LINE 推播失敗，請到 Cloudflare Functions log 查看。",

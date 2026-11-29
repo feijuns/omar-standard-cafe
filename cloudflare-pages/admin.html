@@ -866,7 +866,7 @@ th {
   .variant-grid { grid-template-columns: 1fr; }
   .section-heading { align-items: start; flex-direction: column; }
 }
-.order-action { position: sticky; left: 0; background: #fff; z-index: 2; }
+.order-action { background: #fff; }
 .order-action button { min-height: 40px; font-size: 14px; }
 .danger-button { color: #9b2929; border: 1px solid #b65a5a; background: #fff; border-radius: 6px; padding: 8px 12px; }
 .order-tools { display: flex; flex-wrap: wrap; gap: 12px; padding: 14px; align-items: end; }
@@ -918,7 +918,6 @@ button:disabled { cursor: wait; opacity: .55; }
         <table>
           <thead>
             <tr>
-              <th class="order-action">整筆訂單操作</th>
               <th>訂單編號</th>
               <th>訂單時間</th>
               <th>訂購人姓名</th>
@@ -943,6 +942,7 @@ button:disabled { cursor: wait; opacity: .55; }
               <th>發票金額</th>
               <th>收款日期</th>
               <th>是否已出貨</th>
+              <th class="order-action">整筆訂單操作</th>
             </tr>
           </thead>
           <tbody id="adminRows">
@@ -1027,9 +1027,9 @@ function renderRows() {
     const id = row["訂單編號"];
     const action = seen.has(id) ? '' : '<button type="button" class="' + (deleted ? 'quiet-button' : 'danger-button') + '" data-order-id="' + escapeHtml(id) + '">' + (deleted ? '復原整筆' : '刪除整筆') + '</button>';
     seen.add(id);
-    return '<tr><td class="order-action">' + action + '</td>' + headers.map(function(header) {
+    return '<tr>' + headers.map(function(header) {
       return '<td>' + escapeHtml(row[header] || "") + '</td>';
-    }).join("") + '</tr>';
+    }).join("") + '<td class="order-action">' + action + '</td></tr>';
   }).join("");
 }
 

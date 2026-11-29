@@ -1581,6 +1581,7 @@ th {
       <a href="https://lin.ee/x9bLHkF" target="_blank" rel="noopener noreferrer">加入 LINE</a>
       <a href="#shop">商品</a>
       <a href="#checkout">結帳</a>
+      <a href="/account">我的訂單</a>
       <button type="button" id="cartJump">購物車 <span id="cartCount">0</span></button>
     </nav>
   </header>
@@ -1693,6 +1694,8 @@ th {
           <div class="preview-list" id="checkoutPreview"></div>
           <button class="primary-button" id="submitPreview" type="button">確認送出訂單</button>
           <div class="mail-flow" id="orderStatus" aria-live="polite"></div>
+          <p class="field-note" id="memberCheckoutNote">可先前往「我的訂單」使用 LINE 登入，這次訂購就會存入會員紀錄。也可直接以訪客身分訂購。</p>
+          <div class="mail-flow" id="orderReceipt" hidden></div>
         </aside>
       </div>
     </section>
@@ -2631,7 +2634,27 @@ function validateOrder(payload) {
   return "";
 }
 
+let orderSubmitting = false;
+let pendingSubmission = null;
+
+async function submissionKey(payload) {
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(payload)));
+  const fingerprint = Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+  try { pendingSubmission = JSON.parse(sessionStorage.getItem('omar-pending-submission') || 'null') || pendingSubmission; } catch {}
+  if (!pendingSubmission || pendingSubmission.fingerprint !== fingerprint || !/^[a-f0-9-]{36}$/.test(pendingSubmission.key || '')) pendingSubmission = {fingerprint,key:crypto.randomUUID()};
+  try { sessionStorage.setItem('omar-pending-submission',JSON.stringify(pendingSubmission)); } catch {}
+  return pendingSubmission.key;
+}
+
+function renderOrderReceipt(receipt) {
+  const element = byId('orderReceipt');
+  element.hidden = false;
+  element.style.display = 'block';
+  element.innerHTML = '<h3>訂單已收到</h3><p>訂單編號：' + escapeHtml(receipt.id) + '</p>' + receipt.items.map(item=>'<p>' + escapeHtml(item.name) + ' / ' + escapeHtml(item.variant) + ' × ' + escapeHtml(item.quantity) + '：' + formatCurrency(item.price*item.quantity) + '</p>').join('') + '<p>商品小計：' + formatCurrency(receipt.totals.subtotal) + '｜運費：' + formatCurrency(receipt.totals.shipping) + '</p><p><strong>總計：' + formatCurrency(receipt.totals.total) + '</strong></p><p>付款方式：' + escapeHtml(receipt.paymentMethod) + '</p><p>' + (receipt.memberOrder ? '<a href="/account">到我的訂單查看會員紀錄</a>' : '本次訂單明細保留在這個瀏覽器分頁；往後訂購前可先使用 LINE 登入，方便跨裝置查看訂單。') + '</p>';
+}
+
 async function submitOrder() {
+  if (orderSubmitting) return;
   const payload = orderPayload();
   const message = validateOrder(payload);
   if (message) {
@@ -2641,18 +2664,25 @@ async function submitOrder() {
   }
 
   const button = byId("submitPreview");
+  orderSubmitting = true;
   button.disabled = true;
   button.textContent = "送出中...";
   byId("orderStatus").textContent = "訂單送出中，請稍候。";
 
   try {
+    const key = await submissionKey(payload);
     const response = await fetch("/api/orders", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
       body: JSON.stringify(payload),
     });
     const result = await response.json().catch(function() { return {}; });
     if (!response.ok) throw new Error(result.error || "訂單送出失敗，請稍後再試");
+
+    const receipt = {id:result.orderId,items:payload.items,totals:payload.totals,paymentMethod:payload.paymentMethod,memberOrder:result.memberOrder};
+    renderOrderReceipt(receipt);
+    try { sessionStorage.setItem('omar-last-order-receipt',JSON.stringify(receipt)); sessionStorage.removeItem('omar-pending-submission'); } catch {}
+    pendingSubmission = null;
 
     cart = [];
     saveCart();
@@ -2664,10 +2694,13 @@ async function submitOrder() {
     const statusText = result.lineNotificationSent ? "訂單已送出，店家已收到通知。" : "訂單已送出，請記下訂單編號。";
     byId("orderStatus").textContent = statusText + " 訂單編號：" + result.orderId;
     showToast("訂單已送出");
+    byId('orderReceipt').style.scrollMarginTop = ((document.querySelector('.site-header')?.getBoundingClientRect().height || 80) + 16) + 'px';
+    byId('orderReceipt').scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
   } catch (error) {
     byId("orderStatus").textContent = error.message;
     showToast(error.message);
   } finally {
+    orderSubmitting = false;
     button.disabled = false;
     button.textContent = "確認送出訂單";
   }
@@ -2681,6 +2714,14 @@ renderFilters();
 renderProducts();
 updateShippingFields();
 renderCart();
+try {
+  const receipt = JSON.parse(sessionStorage.getItem('omar-last-order-receipt') || 'null');
+  if (receipt && receipt.id && Array.isArray(receipt.items)) renderOrderReceipt(receipt);
+} catch {}
+fetch('/api/member/session',{cache:'no-store'}).then(response=>response.json()).then(result=>{
+  if (result.member) byId('memberCheckoutNote').textContent = `已登入 LINE 會員：${result.member.displayName}。這次訂購會自動存入「我的訂單」。`;
+  else if (!result.lineConfigured) byId('memberCheckoutNote').textContent = '會員登入準備中，目前可直接以訪客身分訂購；送出後會顯示完整訂單明細。';
+}).catch(()=>{});
 </script>
 </body>
 </html>
