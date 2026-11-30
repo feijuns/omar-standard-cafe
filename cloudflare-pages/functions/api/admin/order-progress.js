@@ -21,6 +21,11 @@ export async function onRequestGet({request,env}){
     const results=await env.DB.prepare('SELECT hub_order_id,state,error,updated_at FROM member_shipment_notifications ORDER BY updated_at DESC LIMIT 500').all();
     const count=await env.DB.prepare('SELECT COUNT(*) n FROM member_order_progress').first();
     const pending=await env.DB.prepare("SELECT COUNT(*) n FROM member_shipment_notifications WHERE state='pending'").first();
-    return json({ok:true,syncedOrders:Number(count?.n)||0,lineConfigured:Boolean(env.LINE_CHANNEL_ACCESS_TOKEN),pendingNotifications:Number(pending?.n)||0,notifications:results.results||[]});
+    let lineApiStatus;
+    if(new URL(request.url).searchParams.get('checkLine')==='1'&&env.LINE_CHANNEL_ACCESS_TOKEN){
+      try{const response=await fetch('https://api.line.me/v2/bot/info',{redirect:'manual',headers:{authorization:'Bearer '+env.LINE_CHANNEL_ACCESS_TOKEN},...(typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(10000)}:{})});lineApiStatus=response.status;await response.text();}
+      catch{lineApiStatus=0;}
+    }
+    return json({ok:true,syncedOrders:Number(count?.n)||0,lineConfigured:Boolean(env.LINE_CHANNEL_ACCESS_TOKEN),...(lineApiStatus===undefined?{}:{lineApiStatus}),pendingNotifications:Number(pending?.n)||0,notifications:results.results||[]});
   }catch{return json({error:'會員同步狀態暫時無法讀取。'},503);}
 }

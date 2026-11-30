@@ -3,13 +3,19 @@ import test from 'node:test';
 import {memberDatabase,memberRequest} from './helpers/member-database.mjs';
 import {hash} from '../cloudflare-pages/lib/members.js';
 import {ensureProgress,applyProgress,normalizeProgress,sendShipmentNotifications} from '../cloudflare-pages/lib/order-progress.js';
-import {onRequestPost as sync} from '../cloudflare-pages/functions/api/admin/order-progress.js';
+import {onRequestPost as sync,onRequestGet as diagnostics} from '../cloudflare-pages/functions/api/admin/order-progress.js';
 import {onRequestGet as memberOrders} from '../cloudflare-pages/functions/api/member/orders.js';
 import '../cloudflare-pages/assets/taiwan-address.js';
 import {onRequestPost as checkout} from '../cloudflare-pages/functions/api/orders.js';
 import {onRequestPatch as profileSave} from '../cloudflare-pages/functions/api/member/profile.js';
 const row=(overrides={})=>normalizeProgress({hubOrderId:'WEB-OSC-test',source:'online',externalOrderId:'OSC-test',revision:1,total:560,amountPaid:0,paidAt:'',isShipped:false,shippedAt:'',shippingMethod:'中華郵政宅配',isDeleted:false,updatedAt:'2026-11-30T01:00:00Z',notifyShipment:false,...overrides});
 const mockLine=(t,callback)=>t.mock.method(globalThis,'fetch',async(url,options)=>String(url).includes('/profile/')?Response.json({displayName:'會員'}):callback(url,options));
+
+test('authorized LINE credential verification is read-only and returns no token or customer identifiers',async(t)=>{
+  const db=await memberDatabase(),token='test-service-key';const mock=t.mock.method(globalThis,'fetch',async(url,options)=>{assert.equal(url,'https://api.line.me/v2/bot/info');assert.equal(options.method,undefined);assert.equal(options.redirect,'manual');return Response.json({displayName:'Fixture official account',userId:'private-bot-id'});});
+  const result=await diagnostics({request:new Request('https://store.test/api/admin/order-progress?checkLine=1',{headers:{'x-member-admin-token':token}}),env:{DB:db,MEMBER_ADMIN_TOKEN_SHA256:await hash(token),LINE_CHANNEL_ACCESS_TOKEN:'private-token'}});
+  const data=await result.json();assert.equal(data.lineApiStatus,200);assert.equal(mock.mock.callCount(),1);assert.ok(!JSON.stringify(data).includes('private-'));db.sqlite.close();
+});
 
 test('progress sync requires the existing server credential before touching personal data',async()=>{
   assert.equal((await sync({request:new Request('https://store.test/api/admin/order-progress',{method:'POST',body:'{}'}),env:{}})).status,401);
