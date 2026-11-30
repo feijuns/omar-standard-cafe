@@ -1,5 +1,5 @@
 import { ensureMembers, json } from '../../../lib/members.js';
-import { bindingAdmin, ensureBindings, publicHistoryOrder } from '../../../lib/member-bindings.js';
+import { bindingAdmin, ensureBindings, publicHistoryOrder,appendPosReceipts } from '../../../lib/member-bindings.js';
 
 const clean=(v,n=160)=>String(v??'').trim().slice(0,n);
 
@@ -8,12 +8,17 @@ export async function onRequestGet({request,env}) {
   try {
     await ensureMembers(env.DB);await ensureBindings(env.DB);
     const url=new URL(request.url);
+    if(url.searchParams.get('action')==='customer-bindings'){
+      const result=await env.DB.prepare(`SELECT b.customer_id,('OSC-'||printf('%06d',p.number)) AS member_code
+        FROM member_customer_bindings b JOIN member_profiles p ON p.member_id=b.member_id`).all();
+      return json({ok:true,customerBindings:result.results||[]});
+    }
     if(url.searchParams.get('action')==='ownership'){
       const result=await env.DB.prepare(`SELECT mo.order_id,b.customer_id FROM member_orders mo JOIN member_customer_bindings b ON b.member_id=mo.member_id`).all();
       return json({ok:true,orderCustomers:result.results||[]});
     }
     const q=clean(url.searchParams.get('q'),100),customerId=clean(url.searchParams.get('customerId'),80);
-    const result=await env.DB.prepare(`SELECT m.id,m.display_name,m.created_at,m.updated_at,('OSC-' || printf('%06d',p.number)) AS member_code,b.customer_id,b.customer_name,b.customer_code,b.revision,b.linked_at,
+    const result=await env.DB.prepare(`SELECT m.id,m.display_name,m.created_at,m.updated_at,p.name AS profile_name,p.phone AS profile_phone,('OSC-' || printf('%06d',p.number)) AS member_code,b.customer_id,b.customer_name,b.customer_code,b.revision,b.linked_at,
       (SELECT o.customer_name FROM orders o JOIN member_orders mo ON mo.order_id=o.id WHERE mo.member_id=m.id ORDER BY o.created_at DESC LIMIT 1) AS recent_customer_name,
       (SELECT o.customer_phone FROM orders o JOIN member_orders mo ON mo.order_id=o.id WHERE mo.member_id=m.id ORDER BY o.created_at DESC LIMIT 1) AS recent_customer_phone,
       (SELECT COUNT(*) FROM member_history_orders h WHERE h.customer_id=b.customer_id) AS history_count
@@ -32,6 +37,11 @@ export async function onRequestPost({request,env}) {
   try {
     const body=await request.text();if(body.length>1000000)return json({error:'歷史訂單資料過大，請減少選取筆數。'},413);
     let input;try{input=JSON.parse(body);}catch{return json({error:'請提供正確的綁定資料。'},400);}
+    if(input?.action==='append-pos'){
+      const customerId=clean(input.customerId,80);if(!customerId)return json({error:'缺少已選取的顧客。'},400);
+      await ensureMembers(env.DB);await ensureBindings(env.DB);
+      try{return json(await appendPosReceipts(env.DB,customerId,input.orders));}catch(error){return json({error:error.message||'POS 會員歸戶失敗。'},400);}
+    }
     const action=clean(input.action,20),memberId=clean(input.memberId,80),customerId=clean(input.customerId,80),actor=clean(input.actor,160),reason=clean(input.reason,500),expected=clean(input.expectedRevision,80);
     if(!['bind','refresh','unbind'].includes(action)||!memberId||!customerId||!actor||!reason||input.confirmed!==true)return json({error:'請核對會員、顧客與操作原因後確認。'},400);
     await ensureMembers(env.DB);await ensureBindings(env.DB);

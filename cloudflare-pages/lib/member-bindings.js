@@ -12,7 +12,37 @@ export async function ensureBindings(db) {
     db.prepare('CREATE TABLE IF NOT EXISTS member_customer_bindings (member_id TEXT PRIMARY KEY, customer_id TEXT NOT NULL UNIQUE, customer_code TEXT NOT NULL, customer_name TEXT NOT NULL, revision TEXT NOT NULL, linked_at TEXT NOT NULL, linked_by TEXT NOT NULL, reason TEXT NOT NULL)'),
     db.prepare('CREATE TABLE IF NOT EXISTS member_history_orders (customer_id TEXT NOT NULL, order_id TEXT NOT NULL, external_order_id TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(customer_id,order_id))'),
     db.prepare('CREATE TABLE IF NOT EXISTS member_binding_audit (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, customer_id TEXT NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, order_count INTEGER NOT NULL)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS member_pos_imports (order_id TEXT PRIMARY KEY, member_id TEXT NOT NULL, customer_id TEXT NOT NULL, import_nonce TEXT NOT NULL)'),
   ]);
+}
+
+export function cafeOrderTime(value){
+  const text=String(value||'').trim();
+  if(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(text))return Date.parse(text.replace(' ','T')+'+08:00');
+  if(/^\d{4}-\d{2}-\d{2}$/.test(text))return Date.parse(text+'T00:00:00+08:00');
+  return Date.parse(text);
+}
+
+export async function appendPosReceipts(db,customerId,rawOrders){
+  if(!Array.isArray(rawOrders)||rawOrders.length>200)throw Error('每次最多分享 200 筆 POS 訂單。');
+  const orders=rawOrders.map(publicHistoryOrder);if(orders.some(order=>order.source!=='pos'))throw Error('此操作僅接受現場 POS 訂單。');
+  const binding=await db.prepare('SELECT * FROM member_customer_bindings WHERE customer_id=?').bind(customerId).first();
+  if(!binding)return {ok:true,shared:0,unbound:true};
+  const eligible=orders.filter(order=>Number.isFinite(cafeOrderTime(order.createdAt))&&cafeOrderTime(order.createdAt)>=Date.parse(binding.linked_at));
+  const guard='EXISTS (SELECT 1 FROM member_customer_bindings WHERE customer_id=? AND member_id=? AND revision=?)';
+  let shared=0;
+  for(const order of eligible){
+    const nonce=crypto.randomUUID(),payload=JSON.stringify(order);
+    const results=await db.batch([
+      db.prepare(`INSERT OR IGNORE INTO member_pos_imports (order_id,member_id,customer_id,import_nonce) SELECT ?,?,?,? WHERE ${guard}`).bind(order.id,binding.member_id,customerId,nonce,customerId,binding.member_id,binding.revision),
+      db.prepare(`INSERT OR IGNORE INTO member_history_orders (customer_id,order_id,external_order_id,source,payload)
+        SELECT ?,?,?,'pos',? WHERE ${guard} AND EXISTS (SELECT 1 FROM member_pos_imports WHERE order_id=? AND import_nonce=?)`).bind(customerId,order.id,order.externalOrderId,payload,customerId,binding.member_id,binding.revision,order.id,nonce),
+      db.prepare(`UPDATE member_history_orders SET payload=? WHERE customer_id=? AND order_id=? AND ${guard}
+        AND EXISTS (SELECT 1 FROM member_pos_imports WHERE order_id=? AND customer_id=? AND member_id=?)`).bind(payload,customerId,order.id,customerId,binding.member_id,binding.revision,order.id,customerId,binding.member_id),
+    ]);
+    shared+=Number(results[1].meta?.changes??results[1].changes)||0;
+  }
+  return {ok:true,shared,eligible:eligible.length};
 }
 
 const text = (v,n=160) => String(v ?? '').trim().slice(0,n);
