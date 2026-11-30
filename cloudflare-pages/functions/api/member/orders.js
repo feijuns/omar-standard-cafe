@@ -1,5 +1,6 @@
 import { ensureMembers, getMember, json } from '../../../lib/members.js';
 import { ensureBindings, historyForMember } from '../../../lib/member-bindings.js';
+import {ensureProgress,progressForOrders} from '../../../lib/order-progress.js';
 
 export async function onRequestGet({request,env}) {
   try {
@@ -24,6 +25,7 @@ export async function onRequestGet({request,env}) {
       items:(items.results || []).filter(item=>item.order_id===order.id).map(item=>({name:item.product_name,variant:item.variant,quantity:item.quantity,unitPrice:item.unit_price,lineTotal:item.line_total})),
     }));
     await ensureBindings(env.DB);
-    return json({ok:true,orders:await historyForMember(env.DB,member.id,nativeOrders)});
+    await ensureProgress(env.DB);
+    return json({ok:true,orders:await progressForOrders(env.DB,await historyForMember(env.DB,member.id,nativeOrders))});
   } catch { return json({error:'暫時無法讀取訂單，請稍後重試。'},503); }
 }

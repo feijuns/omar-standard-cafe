@@ -1,4 +1,5 @@
 import { SESSION_COOKIE, ensureMembers, getMember, hash, readCookie } from '../../lib/members.js';
+import '../../assets/taiwan-address.js';
 
 function json(data, init = {}) {
   return new Response(JSON.stringify(data), {
@@ -113,6 +114,8 @@ function validateOrder(order) {
   if (!order.recipient.name) return "請填寫收件人姓名";
   if (!order.recipient.phone) return "請填寫收件人電話";
   if (!order.deliveryDetail) return `請填寫${deliveryLabel(order.shippingMethod)}`;
+  const addressError=globalThis.OmarAddress.addressError(order.shippingMethod,order.deliveryDetail);
+  if(addressError)return addressError;
   if (!allowedPaymentMethods(order.shippingMethod).includes(order.paymentMethod)) return "請選擇正確的付款方式";
   return "";
 }

@@ -1,4 +1,5 @@
 import {ensureMembers,getMember,json,memberProfile,sameOrigin} from '../../../lib/members.js';
+import '../../../assets/taiwan-address.js';
 
 const fields={name:80,phone:30,email:160,recipientName:80,recipientPhone:30,shippingMethod:30,deliveryDetail:300};
 const methods=['中華郵政宅配','7-11 店到店','全家店到店'];
@@ -29,6 +30,8 @@ export async function onRequestPatch({request,env}) {
     }
     if(!values.name||!values.phone)return json({error:'請填寫姓名與聯絡電話。'},400);
     if(!methods.includes(values.shippingMethod))return json({error:'請選擇有效的配送方式。'},400);
+    const addressError=globalThis.OmarAddress.addressError(values.shippingMethod,values.deliveryDetail);
+    if(addressError)return json({error:addressError},400);
     if(values.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email))return json({error:'請確認 Email 格式。'},400);
     for(const phone of [values.phone,values.recipientPhone]){
       if(phone&&!/^[+\d][\d\s()+.-]{5,29}$/.test(phone))return json({error:'請確認電話格式。'},400);

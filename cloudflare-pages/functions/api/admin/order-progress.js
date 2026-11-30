@@ -1,0 +1,26 @@
+import {json} from '../../../lib/members.js';
+import {bindingAdmin} from '../../../lib/member-bindings.js';
+import {ensureProgress,normalizeProgress,applyProgress,sendShipmentNotifications} from '../../../lib/order-progress.js';
+
+export async function onRequestPost({request,env}){
+  if(!await bindingAdmin(request,env))return json({error:'未授權的訂單進度連線。'},401);
+  try{
+    const raw=await request.text();if(raw.length>300000)return json({error:'同步資料過大。'},413);
+    let input,rows;try{input=JSON.parse(raw);if(!Array.isArray(input.orders)||input.orders.length>100)throw Error();rows=input.orders.map(normalizeProgress);}catch{return json({error:'訂單進度格式不正確。'},400);}
+    await ensureProgress(env.DB);if(rows.length)await applyProgress(env.DB,rows);
+    const notifications=await sendShipmentNotifications(env.DB,env,5);
+    const pending=await env.DB.prepare("SELECT COUNT(*) n FROM member_shipment_notifications WHERE state='pending'").first();
+    return json({ok:true,accepted:rows.length,pendingNotifications:Number(pending?.n)||0,notifications});
+  }catch{return json({error:'會員訂單同步失敗，請保留佇列後重試。'},503);}
+}
+
+export async function onRequestGet({request,env}){
+  if(!await bindingAdmin(request,env))return json({error:'未授權的訂單進度連線。'},401);
+  try{
+    await ensureProgress(env.DB);
+    const results=await env.DB.prepare('SELECT hub_order_id,state,error,updated_at FROM member_shipment_notifications ORDER BY updated_at DESC LIMIT 500').all();
+    const count=await env.DB.prepare('SELECT COUNT(*) n FROM member_order_progress').first();
+    const pending=await env.DB.prepare("SELECT COUNT(*) n FROM member_shipment_notifications WHERE state='pending'").first();
+    return json({ok:true,syncedOrders:Number(count?.n)||0,lineConfigured:Boolean(env.LINE_CHANNEL_ACCESS_TOKEN),pendingNotifications:Number(pending?.n)||0,notifications:results.results||[]});
+  }catch{return json({error:'會員同步狀態暫時無法讀取。'},503);}
+}
