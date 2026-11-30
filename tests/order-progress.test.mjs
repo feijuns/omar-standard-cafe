@@ -37,8 +37,8 @@ test('initial backfill never sends shipment messages, and old revisions cannot r
 });
 
 test('shipment retries use one persistent LINE retry key and never repeat an accepted push',async(t)=>{
-  const db=await memberDatabase();await ensureProgress(db);await applyProgress(db,[row({revision:2,isShipped:true,notifyShipment:true})]);
-  let attempts=0,key='';mockLine(t,(url,options)=>{attempts++;const retry=options.headers['x-line-retry-key'];if(key)assert.equal(retry,key);key=retry;const body=JSON.parse(options.body);assert.equal(body.to,'U'+'a'.repeat(32));assert.ok(body.messages[0].text.includes('OSC-test'));assert.ok(!body.messages[0].text.includes('0912345678'));return new Response('',{status:attempts===1?500:200});});
+  const db=await memberDatabase();await ensureProgress(db);await applyProgress(db,[row({revision:2,isShipped:true,shippedAt:'2026-11-30T16:30:00Z',notifyShipment:true})]);
+  let attempts=0,key='';mockLine(t,(url,options)=>{attempts++;const retry=options.headers['x-line-retry-key'];if(key)assert.equal(retry,key);key=retry;const body=JSON.parse(options.body);assert.equal(body.to,'U'+'a'.repeat(32));assert.ok(body.messages[0].text.includes('OSC-test'));if(attempts===1)assert.ok(body.messages[0].text.includes('2026/12/01'));assert.ok(!body.messages[0].text.includes('0912345678'));return new Response('',{status:attempts===1?500:200});});
   await sendShipmentNotifications(db,{LINE_CHANNEL_ACCESS_TOKEN:'test'});assert.equal(db.sqlite.prepare('SELECT state FROM member_shipment_notifications').get().state,'failed');
   await applyProgress(db,[row({revision:3,isShipped:true,notifyShipment:true})]);await sendShipmentNotifications(db,{LINE_CHANNEL_ACCESS_TOKEN:'test'});await sendShipmentNotifications(db,{LINE_CHANNEL_ACCESS_TOKEN:'test'});
   assert.equal(attempts,2);assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM member_shipment_notifications').get().n,1);assert.equal(db.sqlite.prepare('SELECT state FROM member_shipment_notifications').get().state,'sent');db.sqlite.close();

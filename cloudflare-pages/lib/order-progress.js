@@ -85,7 +85,8 @@ export async function sendShipmentNotifications(db,env,limit=5){
       if(!friend.ok){await finish(friend.status===404?'not_friend':'failed',friend.status===404?'請客人加入官方 LINE，並確認 LINE Login 與官方帳號使用相同 Provider':`LINE 身分查核失敗 (${friend.status})`);continue;}
       await db.prepare('UPDATE member_shipment_notifications SET first_attempt_at=COALESCE(first_attempt_at,?) WHERE hub_order_id=? AND member_id=?').bind(now,item.hub_order_id,item.member_id).run();
       const orderId=item.source==='online'&&item.external_order_id?item.external_order_id:item.hub_order_id;
-      const text=`Omar Standard Cafe 出貨通知\n\n你的訂單 ${orderId} 已出貨。\n配送方式：${item.shipping_method||'請查看訂單'}\n${item.shipped_at?'出貨日期：'+item.shipped_at.slice(0,10)+'\n':''}\n查看訂單進度：https://omar-standard-cafe.pages.dev/account#orders\n如需協助，請回覆官方 LINE。`;
+      const shippedDate=Number.isFinite(Date.parse(item.shipped_at))?new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(item.shipped_at)):'';
+      const text=`Omar Standard Cafe 出貨通知\n\n你的訂單 ${orderId} 已出貨。\n配送方式：${item.shipping_method||'請查看訂單'}\n${shippedDate?'出貨日期：'+shippedDate+'\n':''}\n查看訂單進度：https://omar-standard-cafe.pages.dev/account#orders\n如需協助，請回覆官方 LINE。`;
       const response=await fetch('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(10000),headers:{...headers,'content-type':'application/json','x-line-retry-key':item.retry_key},body:JSON.stringify({to:item.line_user_id,messages:[{type:'text',text}]})});
       if(response.ok||(response.status===409&&response.headers.get('x-line-accepted-request-id')))await finish('sent');
       else await finish('failed',`LINE 推播未被接受 (${response.status})`);
