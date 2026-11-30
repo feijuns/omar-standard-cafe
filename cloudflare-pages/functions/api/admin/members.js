@@ -13,13 +13,13 @@ export async function onRequestGet({request,env}) {
       return json({ok:true,orderCustomers:result.results||[]});
     }
     const q=clean(url.searchParams.get('q'),100),customerId=clean(url.searchParams.get('customerId'),80);
-    const result=await env.DB.prepare(`SELECT m.id,m.display_name,m.created_at,m.updated_at,b.customer_id,b.customer_name,b.customer_code,b.revision,b.linked_at,
+    const result=await env.DB.prepare(`SELECT m.id,m.display_name,m.created_at,m.updated_at,('OSC-' || printf('%06d',p.number)) AS member_code,b.customer_id,b.customer_name,b.customer_code,b.revision,b.linked_at,
       (SELECT o.customer_name FROM orders o JOIN member_orders mo ON mo.order_id=o.id WHERE mo.member_id=m.id ORDER BY o.created_at DESC LIMIT 1) AS recent_customer_name,
       (SELECT o.customer_phone FROM orders o JOIN member_orders mo ON mo.order_id=o.id WHERE mo.member_id=m.id ORDER BY o.created_at DESC LIMIT 1) AS recent_customer_phone,
       (SELECT COUNT(*) FROM member_history_orders h WHERE h.customer_id=b.customer_id) AS history_count
-      FROM members m LEFT JOIN member_customer_bindings b ON b.member_id=m.id
-      WHERE ?='' OR m.display_name LIKE ? OR m.id LIKE ? OR b.customer_id=?
-      ORDER BY (b.customer_id=?) DESC,m.updated_at DESC LIMIT 200`).bind(q,`%${q}%`,`%${q}%`,customerId,customerId).all();
+      FROM members m JOIN member_profiles p ON p.member_id=m.id LEFT JOIN member_customer_bindings b ON b.member_id=m.id
+      WHERE ?='' OR m.display_name LIKE ? OR m.id LIKE ? OR ('OSC-' || printf('%06d',p.number)) LIKE ? OR b.customer_id=?
+      ORDER BY (b.customer_id=?) DESC,m.updated_at DESC LIMIT 200`).bind(q,`%${q}%`,`%${q}%`,`%${q}%`,customerId,customerId).all();
     // Include a selected customer's binding even if it is outside the latest 200 members.
     const current=customerId?await env.DB.prepare('SELECT * FROM member_customer_bindings WHERE customer_id=?').bind(customerId).first():null;
     const history=customerId?await env.DB.prepare('SELECT order_id FROM member_history_orders WHERE customer_id=?').bind(customerId).all():{results:[]};

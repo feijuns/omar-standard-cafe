@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="same-origin" />
   <meta name="robots" content="noindex" />
-  <title>我的訂單｜Omar Standard Cafe</title>
+  <title>會員中心｜Omar Standard Cafe</title>
   <style>
     :root { --ink:#303943; --muted:#6d737a; --line:#ddd8d1; --soft:#f8f7f5; }
     * { box-sizing:border-box; }
@@ -40,6 +40,14 @@
     .notice { border-left:3px solid #756452; padding-left:14px; }
     #message { margin-top:20px; }
     details { margin-top:28px; color:var(--muted); font-size:14px; }
+    .tabs { display:flex; gap:8px; margin-top:28px; border-bottom:1px solid var(--line); padding-bottom:12px; }
+    .tabs [aria-selected="true"],#saveProfile {background:var(--ink);color:white;}
+    .profile-grid {display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:20px;}
+    .profile-grid label {display:flex;flex-direction:column;gap:6px;font-size:14px;}
+    .profile-grid input,.profile-grid select {width:100%;min-height:46px;border:1px solid var(--line);border-radius:5px;padding:10px 12px;font:inherit;color:var(--ink);background:#fff;}
+    .wide {grid-column:1/-1;} .subheading {margin-top:28px;padding-top:20px;border-top:1px solid var(--line);}
+    button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {outline:3px solid #88765b;outline-offset:3px;}
+    @media(max-width:540px) {.profile-grid {grid-template-columns:1fr;} }
     @media(max-width:540px) { main {padding-top:32px;} .panel,.order {padding:18px;} .items li {gap:12px;} }
   </style>
 </head>
@@ -49,12 +57,12 @@
     <a href="/">繼續選購</a>
   </header>
   <main>
-    <h1>我的訂單</h1>
-    <p class="muted">把每次喜歡的風味，留在你的訂購紀錄裡。</p>
+    <h1>會員中心</h1>
+    <p class="muted">管理你的個人資料，收藏每次喜歡的風味。</p>
     <div id="message" role="status" aria-live="polite">正在確認登入狀態…</div>
     <section class="panel" id="loginPanel" hidden>
       <h2>用 LINE 登入會員</h2>
-      <p>登入後再訂購，就能在這裡查看商品明細、金額與配送方式。</p>
+      <p>以 LINE 帳號登入，即可編輯個人資料、預填訂購資料，並查閱自己的訂單。</p>
       <div class="actions"><a class="button line-login" id="loginButton" href="/api/auth/line/start">使用 LINE 登入</a><a href="/">先逛逛咖啡豆</a></div>
       <p class="muted" id="loginUnavailable" hidden>會員登入準備中。目前可直接以訪客身分訂購，送出後會顯示完整明細。</p>
     </section>
@@ -62,14 +70,39 @@
       <div class="panel">
         <h2 id="memberName"></h2>
         <p class="muted" id="memberNumber"></p>
-        <p>以下顯示此 LINE 帳號最近 100 筆有效訂單。</p>
-        <p class="muted">訂單已收到不代表已完成付款。付款、出貨進度或訂單修改，請聯繫店家確認。</p>
-        <div class="actions"><button type="button" id="refreshOrders">重新整理訂單</button><button type="button" id="logoutButton">登出</button></div>
+        <p class="muted">下次訂購時，會自動帶入你儲存的聯絡與收件資料。</p>
+        <div class="actions"><a class="button" href="/#checkout">前往訂購</a><button type="button" id="logoutButton">登出</button></div>
       </div>
-      <div id="orders" aria-live="polite"></div>
+      <div class="tabs" role="tablist" aria-label="會員功能">
+        <button id="profileTab" role="tab" aria-selected="true" aria-controls="profilePanel">個人資料</button>
+        <button id="ordersTab" role="tab" aria-selected="false" aria-controls="ordersPanel" tabindex="-1">我的訂單</button>
+      </div>
+      <section id="profilePanel" role="tabpanel" aria-labelledby="profileTab" class="panel">
+        <h2>個人資料</h2><p class="muted">姓名與電話為必填。這裡的變更用於之後的訂購，不會修改已送出的訂單。</p>
+        <form id="profileForm">
+          <div class="profile-grid">
+            <label>姓名<input name="name" maxlength="80" autocomplete="name" required></label>
+            <label>聯絡電話<input name="phone" type="tel" maxlength="30" autocomplete="tel" required></label>
+            <label class="wide">Email（非必填）<input name="email" type="email" maxlength="160" autocomplete="email"></label>
+          </div>
+          <h3 class="subheading">預設收件資料</h3><p class="muted">可填寫常用收件人；留白時，結帳會使用上方姓名與電話。</p>
+          <div class="profile-grid">
+            <label>收件人姓名<input name="recipientName" maxlength="80" autocomplete="shipping name"></label>
+            <label>收件人電話<input name="recipientPhone" type="tel" maxlength="30" autocomplete="shipping tel"></label>
+            <label>配送方式<select name="shippingMethod"><option>中華郵政宅配</option><option>7-11 店到店</option><option>全家店到店</option></select></label>
+            <label class="wide"><span id="profileDeliveryLabel">宅配地址</span><input name="deliveryDetail" maxlength="300" placeholder="請填寫常用宅配地址"></label>
+          </div>
+          <div class="actions"><button type="submit" id="saveProfile">儲存個人資料</button><span id="profileStatus" role="status" aria-live="polite"></span></div>
+        </form>
+      </section>
+      <section id="ordersPanel" role="tabpanel" aria-labelledby="ordersTab" hidden>
+        <div class="actions"><h2>我的訂單</h2><button type="button" id="refreshOrders">重新整理訂單</button></div>
+        <p class="muted">顯示最近 100 筆有效訂單。訂單已收到不代表已付款；付款、出貨進度或訂單修改，請聯繫店家確認。</p>
+        <div id="orders" aria-live="polite"></div>
+      </section>
     </section>
     <p class="notice muted">如需連結原本的顧客資料與歷史訂單，請提供會員編號，<a href="https://lin.ee/x9bLHkF" target="_blank" rel="noopener noreferrer">聯繫官方 LINE</a>，由店家核對身分並綁定。歷史訂單會顯示店家核對後開放的明細。</p>
-    <details><summary>會員資料使用說明</summary><p>登入時取得 LINE 帳號識別碼與顯示名稱，用於建立會員及識別本人訂單。訂購時填寫的收件資料用於聯繫、付款核對與配送。若需更正會員資料或提出資料處理需求，請透過官方 LINE 聯繫店家。</p></details>
+    <details><summary>會員資料使用說明</summary><p>登入時取得 LINE 帳號識別碼與顯示名稱，用於建立會員及識別本人訂單。訂購時填寫的收件資料用於聯繫、付款核對與配送。可在個人資料頁修改聯絡與預設收件資訊；若需解除綁定、刪除會員或提出其他資料處理需求，請透過官方 LINE 聯繫店家。</p></details>
   </main>
 <script>
 const byId=id=>document.getElementById(id);
@@ -77,6 +110,19 @@ const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;'
 const money=value=>new Intl.NumberFormat('zh-TW').format(Number(value)||0)+'元';
 function orderTime(value) {const date=new Date(value);return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(date);}
 let loadingOrders=false;
+let currentProfile=null;
+const profileForm=byId('profileForm');
+function deliveryLabel(){const shop=profileForm.elements.shippingMethod.value!=='中華郵政宅配';byId('profileDeliveryLabel').textContent=shop?'取件門市名稱或店號':'宅配地址';profileForm.elements.deliveryDetail.placeholder=shop?'請填寫對應超商的門市名稱或店號':'請填寫常用宅配地址';}
+function showTab(tab){const orders=tab==='orders';byId('profilePanel').hidden=orders;byId('ordersPanel').hidden=!orders;for(const key of ['profile','orders']){byId(key+'Tab').setAttribute('aria-selected',String(key===tab));byId(key+'Tab').tabIndex=key===tab?0:-1;}history.replaceState(null,'',location.pathname+'#'+tab);if(orders)loadOrders();}
+for(const key of ['profile','orders']){byId(key+'Tab').addEventListener('click',()=>showTab(key));byId(key+'Tab').addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'profile':event.key==='End'?'orders':key==='profile'?'orders':'profile';showTab(next);byId(next+'Tab').focus();}});}
+profileForm.elements.shippingMethod.addEventListener('change',()=>{profileForm.elements.deliveryDetail.value='';deliveryLabel();byId('profileStatus').textContent='配送方式已變更，請重新填寫地址或門市，再儲存資料。';});
+profileForm.addEventListener('input',()=>{byId('profileStatus').textContent='尚有未儲存的修改。';});
+profileForm.addEventListener('submit',async event=>{
+  event.preventDefault();byId('saveProfile').disabled=true;byId('profileStatus').textContent='儲存中…';
+  try{const data=Object.fromEntries(new FormData(profileForm));const response=await fetch('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');currentProfile=result.profile;byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent='已儲存，下次結帳會自動帶入。';}
+  catch(error){byId('profileStatus').textContent=error.message;}
+  finally{byId('saveProfile').disabled=false;}
+});
 async function loadOrders() {
   if(loadingOrders)return;
   loadingOrders=true;byId('refreshOrders').disabled=true;
@@ -95,7 +141,11 @@ async function loadSession() {
   try {
     const response=await fetch('/api/member/session',{cache:'no-store'}),result=await response.json();
     if(!response.ok)throw new Error(result.error||'無法確認登入狀態，請重新整理。');
-    if(result.member){byId('memberName').textContent=result.member.displayName+'，你好';byId('memberNumber').textContent='會員編號：'+result.member.memberId;byId('memberPanel').hidden=false;byId('message').textContent='';await loadOrders();}
+    if(result.member){
+      byId('memberName').textContent=result.member.displayName+'，你好';byId('memberNumber').textContent='會員編號：'+result.member.memberCode;
+      currentProfile=result.member.profile;for(const key of ['name','phone','email','recipientName','recipientPhone','shippingMethod','deliveryDetail'])profileForm.elements[key].value=currentProfile[key]||'';
+      deliveryLabel();byId('memberPanel').hidden=false;byId('message').textContent='';showTab(location.hash==='#orders'?'orders':'profile');
+    }
     else{
       byId('loginPanel').hidden=false;byId('loginButton').hidden=!result.lineConfigured;byId('loginUnavailable').hidden=result.lineConfigured;
       byId('message').textContent=loginResult==='failed'?'LINE 登入未完成，請再試一次。':result.lineConfigured?'請使用 LINE 登入以查看你的訂單。':'會員登入準備中。';
@@ -103,18 +153,19 @@ async function loadSession() {
   }catch(error){byId('message').textContent=error.message;}
 }
 const params=new URLSearchParams(location.search),loginResult=params.get('login');
-if(params.has('login')){params.delete('login');history.replaceState(null,'',location.pathname+(params.toString()?'?'+params.toString():''));}
+if(params.has('login')){params.delete('login');history.replaceState(null,'',location.pathname+(params.toString()?'?'+params.toString():'')+location.hash);}
 byId('refreshOrders').addEventListener('click',loadOrders);
 byId('logoutButton').addEventListener('click',async()=>{
   byId('logoutButton').disabled=true;
   try{
     const response=await fetch('/api/member/session',{method:'DELETE'}),result=await response.json();
     if(!response.ok)throw new Error(result.error||'登出失敗，請再試一次。');
-    byId('orders').textContent='';byId('memberName').textContent='';await loadSession();
+    byId('orders').textContent='';byId('memberName').textContent='';byId('memberNumber').textContent='';profileForm.reset();currentProfile=null;byId('profileStatus').textContent='';await loadSession();
   }catch(error){byId('message').textContent=error.message;}
   finally{byId('logoutButton').disabled=false;}
 });
 loadSession();
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 </script>
 </body>
 </html>

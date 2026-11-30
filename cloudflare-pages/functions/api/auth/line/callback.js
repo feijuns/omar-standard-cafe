@@ -12,6 +12,7 @@ export async function onRequestGet({request, env}) {
     // Claim the state exactly once before redeeming an authorization code.
     const login = await env.DB.prepare('DELETE FROM member_login_states WHERE state_hash = ? AND expires_at > ? RETURNING verifier, nonce').bind(await hash(state),now).first();
     if (!login || url.searchParams.has('error') || !url.searchParams.get('code')) return failed();
+    const destination=await env.DB.prepare('DELETE FROM member_login_returns WHERE state_hash=? RETURNING destination').bind(await hash(state)).first();
     const tokenResponse = await fetch('https://api.line.me/oauth2/v2.1/token', {
       method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},
       body:new URLSearchParams({grant_type:'authorization_code',code:url.searchParams.get('code'),redirect_uri:callbackUrl(request,env),client_id:String(env.LINE_LOGIN_CHANNEL_ID),client_secret:String(env.LINE_LOGIN_CHANNEL_SECRET),code_verifier:login.verifier}),
@@ -34,6 +35,7 @@ export async function onRequestGet({request, env}) {
       ...(oldSession ? [env.DB.prepare('DELETE FROM member_sessions WHERE token_hash = ?').bind(await hash(oldSession))] : []),
       env.DB.prepare('INSERT INTO member_sessions (token_hash,member_id,expires_at) SELECT ?, id, ? FROM members WHERE line_user_id = ?').bind(await hash(session),now+SESSION_SECONDS,profile.sub),
     ]);
-    return redirect('/account',[clearState,cookie(SESSION_COOKIE,session,SESSION_SECONDS)]);
+    await ensureMembers(env.DB);
+    return redirect(destination?.destination==='/?memberLogin=1#checkout'?destination.destination:'/account',[clearState,cookie(SESSION_COOKIE,session,SESSION_SECONDS)]);
   } catch { return failed(); }
 }

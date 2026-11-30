@@ -1569,7 +1569,12 @@ th {
     transition-duration: 1ms !important;
   }
 }
-</style>
+  .checkout-member {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;border:1px solid var(--line,#ddd8d1);border-radius:8px;padding:20px;margin-bottom:20px;background:#f8f7f5;}
+  .checkout-member p {margin:6px 0 0;font-size:14px;color:#6d737a;}
+  .checkout-member a {display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border-radius:5px;text-decoration:none;background:#06c755;color:white;font-weight:700;}
+  .checkout-member a[hidden] {display:none;}
+  #checkoutMemberCenter {background:#303943;}
+  </style>
 </head>
 <body>
 
@@ -1581,7 +1586,7 @@ th {
       <a href="https://lin.ee/x9bLHkF" target="_blank" rel="noopener noreferrer">加入 LINE</a>
       <a href="#shop">商品</a>
       <a href="#checkout">結帳</a>
-      <a href="/account">我的訂單</a>
+      <a href="/account" id="memberNav">會員登入</a>
       <button type="button" id="cartJump">購物車 <span id="cartCount">0</span></button>
     </nav>
   </header>
@@ -1642,6 +1647,11 @@ th {
         <p class="section-lead">請留下收件與付款資訊，送出後即可依付款資訊完成匯款或 LINE PAY。</p>
       </div>
 
+      <div class="checkout-member" aria-live="polite">
+        <div><strong id="checkoutMemberTitle">登入會員，訂購更方便</strong><p id="checkoutMemberText">使用 LINE 登入後，帶入常用聯絡與收件資料，也能隨時查閱訂單。可直接以訪客身分訂購。</p></div>
+        <a id="checkoutMemberLogin" href="/api/auth/line/start?returnTo=checkout">使用 LINE 登入</a>
+        <a id="checkoutMemberCenter" href="/account#profile" hidden>管理個人資料</a>
+      </div>
       <div class="checkout-grid">
         <form class="form-panel" id="checkoutForm">
           <div class="form-grid">
@@ -1694,7 +1704,7 @@ th {
           <div class="preview-list" id="checkoutPreview"></div>
           <button class="primary-button" id="submitPreview" type="button">確認送出訂單</button>
           <div class="mail-flow" id="orderStatus" aria-live="polite"></div>
-          <p class="field-note" id="memberCheckoutNote">可先前往「我的訂單」使用 LINE 登入，這次訂購就會存入會員紀錄。也可直接以訪客身分訂購。</p>
+          <p class="field-note" id="memberCheckoutNote">登入會員後訂購，訂單會存入會員中心；訪客訂單會在送出後顯示明細。</p>
           <div class="mail-flow" id="orderReceipt" hidden></div>
         </aside>
       </div>
@@ -2650,7 +2660,7 @@ function renderOrderReceipt(receipt) {
   const element = byId('orderReceipt');
   element.hidden = false;
   element.style.display = 'block';
-  element.innerHTML = '<h3>訂單已收到</h3><p>訂單編號：' + escapeHtml(receipt.id) + '</p>' + receipt.items.map(item=>'<p>' + escapeHtml(item.name) + ' / ' + escapeHtml(item.variant) + ' × ' + escapeHtml(item.quantity) + '：' + formatCurrency(item.price*item.quantity) + '</p>').join('') + '<p>商品小計：' + formatCurrency(receipt.totals.subtotal) + '｜運費：' + formatCurrency(receipt.totals.shipping) + '</p><p><strong>總計：' + formatCurrency(receipt.totals.total) + '</strong></p><p>付款方式：' + escapeHtml(receipt.paymentMethod) + '</p><p>' + (receipt.memberOrder ? '<a href="/account">到我的訂單查看會員紀錄</a>' : '本次訂單明細保留在這個瀏覽器分頁；往後訂購前可先使用 LINE 登入，方便跨裝置查看訂單。') + '</p>';
+  element.innerHTML = '<h3>訂單已收到</h3><p>訂單編號：' + escapeHtml(receipt.id) + '</p>' + receipt.items.map(item=>'<p>' + escapeHtml(item.name) + ' / ' + escapeHtml(item.variant) + ' × ' + escapeHtml(item.quantity) + '：' + formatCurrency(item.price*item.quantity) + '</p>').join('') + '<p>商品小計：' + formatCurrency(receipt.totals.subtotal) + '｜運費：' + formatCurrency(receipt.totals.shipping) + '</p><p><strong>總計：' + formatCurrency(receipt.totals.total) + '</strong></p><p>付款方式：' + escapeHtml(receipt.paymentMethod) + '</p><p>' + (receipt.memberOrder ? '<a href="/account#orders">到會員中心查看訂單</a>' : '本次訂單明細保留在這個瀏覽器分頁；往後訂購前可先使用 LINE 登入，方便跨裝置查看訂單。') + '</p>';
 }
 
 async function submitOrder() {
@@ -2683,13 +2693,16 @@ async function submitOrder() {
     renderOrderReceipt(receipt);
     try { sessionStorage.setItem('omar-last-order-receipt',JSON.stringify(receipt)); sessionStorage.removeItem('omar-pending-submission'); } catch {}
     pendingSubmission = null;
+    try { sessionStorage.removeItem("omar-checkout-login-draft"); } catch {}
 
     cart = [];
     saveCart();
     byId("checkoutForm").reset();
     recipientNameEdited = false;
     recipientPhoneEdited = false;
+    checkoutTouched.clear();
     updateShippingFields();
+    if(checkoutMember)fillMemberCheckout(checkoutMember.profile);
     renderCart();
     const statusText = result.lineNotificationSent ? "訂單已送出，店家已收到通知。" : "訂單已送出，請記下訂單編號。";
     byId("orderStatus").textContent = statusText + " 訂單編號：" + result.orderId;
@@ -2718,10 +2731,38 @@ try {
   const receipt = JSON.parse(sessionStorage.getItem('omar-last-order-receipt') || 'null');
   if (receipt && receipt.id && Array.isArray(receipt.items)) renderOrderReceipt(receipt);
 } catch {}
-fetch('/api/member/session',{cache:'no-store'}).then(response=>response.json()).then(result=>{
-  if (result.member) byId('memberCheckoutNote').textContent = `已登入 LINE 會員：${result.member.displayName}。這次訂購會自動存入「我的訂單」。`;
-  else if (!result.lineConfigured) byId('memberCheckoutNote').textContent = '會員登入準備中，目前可直接以訪客身分訂購；送出後會顯示完整訂單明細。';
-}).catch(()=>{});
+const checkoutFields=['customerName','customerPhone','customerEmail','recipientName','recipientPhone','shippingMethod','deliveryDetail','paymentMethod','orderNote'];
+const checkoutTouched=new Set();
+let checkoutMember=null;
+for(const id of checkoutFields){for(const event of ['input','change'])byId(id).addEventListener(event,()=>checkoutTouched.add(id));}
+byId('checkoutMemberLogin').addEventListener('click',()=>{
+  try{const values={};for(const id of checkoutFields)values[id]=byId(id).value;sessionStorage.setItem('omar-checkout-login-draft',JSON.stringify({time:Date.now(),values,touched:[...checkoutTouched]}));}catch{}
+});
+function restoreCheckoutDraft(){
+  try{const draft=JSON.parse(sessionStorage.getItem('omar-checkout-login-draft')||'null');sessionStorage.removeItem('omar-checkout-login-draft');
+    if(!draft||!Number.isFinite(draft.time)||Date.now()-draft.time>30*60*1000||!draft.values)return;
+    if([...byId('shippingMethod').options].some(option=>option.value===draft.values.shippingMethod)){byId('shippingMethod').value=draft.values.shippingMethod;renderPaymentOptions();}
+    for(const id of checkoutFields){const value=draft.values[id];if(typeof value!=='string')continue;if(byId(id).tagName==='SELECT'&&![...byId(id).options].some(option=>option.value===value))continue;byId(id).value=value;if((draft.touched||[]).includes(id)||(value&&byId(id).tagName!=='SELECT'))checkoutTouched.add(id);}
+    recipientNameEdited=checkoutTouched.has('recipientName')||!!byId('recipientName').value;recipientPhoneEdited=checkoutTouched.has('recipientPhone')||!!byId('recipientPhone').value;updateShippingFields();renderCart();
+  }catch{}
+}
+function fillMemberCheckout(profile){
+  const values={customerName:profile.name,customerPhone:profile.phone,customerEmail:profile.email,recipientName:profile.recipientName||profile.name,recipientPhone:profile.recipientPhone||profile.phone};
+  // Preserve a guest's in-progress delivery choice and destination as one pair.
+  if(!checkoutTouched.has('shippingMethod')&&!checkoutTouched.has('deliveryDetail')&&!byId('deliveryDetail').value){values.shippingMethod=profile.shippingMethod;values.deliveryDetail=profile.deliveryDetail;}
+  for(const [id,value] of Object.entries(values)){if(!value||checkoutTouched.has(id)||(id!=='shippingMethod'&&byId(id).value))continue;byId(id).value=value;}
+  recipientNameEdited=checkoutTouched.has('recipientName')||!!byId('recipientName').value;recipientPhoneEdited=checkoutTouched.has('recipientPhone')||!!byId('recipientPhone').value;updateShippingFields();renderCart();
+}
+restoreCheckoutDraft();
+fetch('/api/member/session',{cache:'no-store'}).then(async response=>{const result=await response.json();if(!response.ok)throw new Error(result.error||'暫時無法確認登入狀態，請重新整理後再試。');return result;}).then(result=>{
+  if(result.member){checkoutMember=result.member;byId('memberNav').textContent='會員中心';byId('checkoutMemberLogin').hidden=true;byId('checkoutMemberCenter').hidden=false;
+    byId('checkoutMemberTitle').textContent='你好，'+result.member.displayName+' · '+result.member.memberCode;
+    byId('checkoutMemberText').textContent=result.member.profile.name?'已帶入可用的會員資料，送出前請確認本次收件資訊。':'歡迎加入！可先到會員中心儲存個人資料，之後結帳就能自動帶入。';
+    byId('memberCheckoutNote').textContent='已登入會員，這次訂購會自動存入會員中心。修改這次的收件資訊不會更動會員預設資料。';fillMemberCheckout(result.member.profile);
+  }else if(!result.lineConfigured){byId('checkoutMemberLogin').hidden=true;byId('checkoutMemberText').textContent='會員登入準備中，目前可直接以訪客身分訂購。';}
+}).catch(error=>{byId('checkoutMemberText').textContent=error.message;});
+if(new URLSearchParams(location.search).has('memberLogin')){const url=new URL(location.href);url.searchParams.delete('memberLogin');history.replaceState(null,'',url.pathname+url.search+url.hash);}
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 </script>
 </body>
 </html>

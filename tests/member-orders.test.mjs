@@ -90,7 +90,7 @@ test('valid callback verifies identity, consumes state once and stores only a se
   assert.equal(db.sqlite.prepare('SELECT token_hash FROM member_sessions').get().token_hash,await hash(raw));
   assert.match(sessionCookie,/HttpOnly; Secure; SameSite=Lax/);
   const session=await sessionGet(context(db,'/api/member/session',{headers:{cookie:`${SESSION_COOKIE}=${raw}`}}));
-  const loggedIn=(await session.json()).member;assert.equal(loggedIn.displayName,'測試會員');assert.ok(loggedIn.memberId);
+  const loggedIn=(await session.json()).member;assert.equal(loggedIn.displayName,'測試會員');assert.match(loggedIn.memberCode,/^OSC-\d{6}$/);assert.equal(loggedIn.memberId,undefined);
   assert.equal((await loginCallback(ctx)).headers.get('location'),'/account?login=failed');assert.equal(fetchMock.mock.callCount(),2);
   db.sqlite.close();
 });
