@@ -1,3 +1,4 @@
+import '../assets/taiwan-address.js';
 export const SESSION_COOKIE = '__Host-omar-session';
 export const STATE_COOKIE = '__Host-omar-line-state';
 export const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -60,6 +61,7 @@ export async function ensureMembers(db) {
       shippingMethod TEXT NOT NULL DEFAULT '中華郵政宅配', deliveryDetail TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')`),
     db.prepare(`INSERT INTO member_profiles (member_id) SELECT id FROM members WHERE NOT EXISTS
       (SELECT 1 FROM member_profiles p WHERE p.member_id=members.id) ORDER BY created_at,id`),
+    db.prepare('CREATE TABLE IF NOT EXISTS member_destinations (member_id TEXT NOT NULL,method TEXT NOT NULL,detail TEXT NOT NULL,PRIMARY KEY(member_id,method))'),
     db.prepare('CREATE TABLE IF NOT EXISTS member_login_returns (state_hash TEXT PRIMARY KEY, destination TEXT NOT NULL)'),
   ]);
 }
@@ -69,8 +71,13 @@ export function memberCode(number) { return 'OSC-' + String(number).padStart(6,'
 export async function memberProfile(db, member) {
   const row = await db.prepare('SELECT * FROM member_profiles WHERE member_id=?').bind(member.id).first();
   if (!row) throw new Error('Missing member profile');
-  return {memberCode:memberCode(row.number),name:row.name,phone:row.phone,email:row.email,
-    recipientName:row.recipientName,recipientPhone:row.recipientPhone,shippingMethod:row.shippingMethod,deliveryDetail:row.deliveryDetail};
+  const saved=await db.prepare('SELECT method,detail FROM member_destinations WHERE member_id=?').bind(member.id).all();
+  const destinations=Object.fromEntries([[row.shippingMethod,row.deliveryDetail],...saved.results.map(r=>[r.method,r.detail])]);
+  for(const [method,detail] of Object.entries(destinations)){
+    if(globalThis.OmarAddress.addressError(method,detail))destinations[method]='';
+  }
+  return {destinations,memberCode:memberCode(row.number),name:row.name,phone:row.phone,email:row.email,
+    recipientName:row.recipientName,recipientPhone:row.recipientPhone,shippingMethod:row.shippingMethod,deliveryDetail:destinations[row.shippingMethod]};
 }
 
 export async function getMember(request, db) {

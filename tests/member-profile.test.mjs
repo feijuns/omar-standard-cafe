@@ -87,3 +87,19 @@ test('checkout prefill preserves typed fields and delivery pairs',async()=>{
   sandbox.fillMemberCheckout(profile());assert.equal(nodes.customerName.value,'正在填寫的名字');assert.equal(nodes.customerPhone.value,profile().phone);assert.equal(nodes.deliveryDetail.value,'本次送禮地址');assert.equal(nodes.shippingMethod.value,'中華郵政宅配');
   for(const node of Object.values(nodes))node.value='';touched.clear();sandbox.fillMemberCheckout(profile());assert.equal(nodes.shippingMethod.value,'7-11 店到店');assert.equal(nodes.deliveryDetail.value,profile().deliveryDetail);assert.equal(nodes.recipientName.value,profile().recipientName);
 });
+
+test('switching delivery methods preserves legacy home and both independent pickup destinations',async()=>{
+  const db=await database();await ensureMembers(db);
+  db.sqlite.prepare("UPDATE member_profiles SET shippingMethod='中華郵政宅配',deliveryDetail='新北市樹林區測試路1號' WHERE member_id='a'").run();
+  const values={...profile(),destinations:{'全家店到店':'全家測試店 023721'}};
+  assert.equal((await save(ctx(db,'a',values))).status,200);
+  const result=await memberProfile(db,{id:'a'});
+  assert.equal(result.destinations['中華郵政宅配'],'新北市樹林區測試路1號');
+  assert.equal(result.destinations['全家店到店'],'全家測試店 023721');
+  assert.equal(result.destinations['7-11 店到店'],values.deliveryDetail);
+  for(const shippingMethod of ['全家店到店','7-11 店到店']){
+    assert.equal((await save(ctx(db,'a',{...values,shippingMethod,deliveryDetail:'新北市樹林區測試路1號'}))).status,400);
+  }
+  assert.equal(globalThis.OmarAddress.formatted('中華郵政宅配','999 新北市樹林區測試路1號'),'238 新北市樹林區測試路1號');
+  db.sqlite.close();
+});

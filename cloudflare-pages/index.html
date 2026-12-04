@@ -1576,6 +1576,7 @@ th {
   #checkoutMemberCenter {background:#303943;}
   .receipt-lines{white-space:pre-line;line-height:1.9;overflow-wrap:anywhere}.receipt-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.receipt-actions button{min-height:44px;padding:8px 16px;border-radius:8px;background:white;color:var(--ink);border:1px solid var(--ink)}.receipt-actions button:first-child{background:var(--ink);color:white}
 </style>
+<link rel="stylesheet" href="/assets/delivery-editor.css">
 </head>
 <body>
 
@@ -1687,7 +1688,7 @@ th {
             </div>
             <div class="field full">
               <label for="deliveryDetail" id="deliveryDetailLabel">宅配地址</label>
-              <input id="deliveryDetail" placeholder="例如：桃園市楊梅區中山北路一段…" aria-describedby="deliveryAddressHelp" /><p class="field-note" id="deliveryAddressHelp">宅配請填寫完整縣市、鄉鎮市區與詳細地址；超商取貨請填門市名稱或店號。</p>
+              <input id="deliveryDetail" placeholder="例如：桃園市楊梅區中山北路一段…" aria-describedby="deliveryAddressHelp" /><div id="checkoutTools" class="delivery-tools"></div><p class="field-note" id="deliveryAddressHelp">宅配請填寫完整縣市、鄉鎮市區與詳細地址；超商取貨請填門市名稱或店號。</p>
             </div>
             <div class="field">
               <label for="paymentMethod">付款方式</label>
@@ -1822,6 +1823,7 @@ th {
     </section>
   </div>
 
+<script src="/assets/delivery-editor.js"></script>
 <script src="/assets/taiwan-address.js"></script>
 <script src="/assets/coffee-catalog.js"></script>
 <script>
@@ -2554,7 +2556,8 @@ function finishProductSheetDrag(event) {
 productSheetHandle.addEventListener("pointerup", finishProductSheetDrag);
 productSheetHandle.addEventListener("pointercancel", finishProductSheetDrag);
 
-byId("shippingMethod").addEventListener("change", function() {
+const checkoutEditor=deliveryEditor(byId('shippingMethod'),byId('deliveryDetail'),byId('checkoutTools'));
+byId("shippingMethod").addEventListener("change" , function() {
   updateShippingFields();
   renderCart();
 });
@@ -2727,9 +2730,9 @@ async function submitOrder() {
     byId("checkoutForm").reset();
     recipientNameEdited = false;
     recipientPhoneEdited = false;
-    checkoutTouched.clear();
+    checkoutTouched.clear();checkoutEditor.load({},true);
     updateShippingFields();
-    if(checkoutMember)fillMemberCheckout(checkoutMember.profile);
+    if(checkoutMember){fillMemberCheckout(checkoutMember.profile);checkoutEditor.load(checkoutMember.profile);}
     renderCart();
     const statusText = result.lineNotificationSent ? "訂單已送出，店家已收到通知。" : "訂單已送出，請記下訂單編號。";
     byId("orderStatus").textContent = statusText + " 訂單編號：" + result.orderId;
@@ -2770,14 +2773,14 @@ const checkoutTouched=new Set();
 let checkoutMember=null;
 for(const id of checkoutFields){for(const event of ['input','change'])byId(id).addEventListener(event,()=>checkoutTouched.add(id));}
 byId('checkoutMemberLogin').addEventListener('click',()=>{
-  try{const values={};for(const id of checkoutFields)values[id]=byId(id).value;sessionStorage.setItem('omar-checkout-login-draft',JSON.stringify({time:Date.now(),values,touched:[...checkoutTouched]}));}catch{}
+  try{const values={};for(const id of checkoutFields)values[id]=byId(id).value;sessionStorage.setItem('omar-checkout-login-draft',JSON.stringify({time:Date.now(),values,destinations:checkoutEditor.changes(),touched:[...checkoutTouched]}));}catch{}
 });
 function restoreCheckoutDraft(){
   try{const draft=JSON.parse(sessionStorage.getItem('omar-checkout-login-draft')||'null');sessionStorage.removeItem('omar-checkout-login-draft');
     if(!draft||!Number.isFinite(draft.time)||Date.now()-draft.time>30*60*1000||!draft.values)return;
     if([...byId('shippingMethod').options].some(option=>option.value===draft.values.shippingMethod)){byId('shippingMethod').value=draft.values.shippingMethod;renderPaymentOptions();}
     for(const id of checkoutFields){const value=draft.values[id];if(typeof value!=='string')continue;if(byId(id).tagName==='SELECT'&&![...byId(id).options].some(option=>option.value===value))continue;byId(id).value=value;if((draft.touched||[]).includes(id)||(value&&byId(id).tagName!=='SELECT'))checkoutTouched.add(id);}
-    recipientNameEdited=checkoutTouched.has('recipientName')||!!byId('recipientName').value;recipientPhoneEdited=checkoutTouched.has('recipientPhone')||!!byId('recipientPhone').value;updateShippingFields();renderCart();
+    checkoutEditor.restore(draft.destinations);recipientNameEdited=checkoutTouched.has('recipientName')||!!byId('recipientName').value;recipientPhoneEdited=checkoutTouched.has('recipientPhone')||!!byId('recipientPhone').value;updateShippingFields();renderCart();
   }catch{}
 }
 function fillMemberCheckout(profile){
@@ -2792,7 +2795,7 @@ fetch('/api/member/session',{cache:'no-store'}).then(async response=>{const resu
   if(result.member){checkoutMember=result.member;byId('memberNav').textContent='會員中心';byId('checkoutMemberLogin').hidden=true;byId('checkoutMemberCenter').hidden=false;
     byId('checkoutMemberTitle').textContent='你好，'+result.member.displayName+' · '+result.member.memberCode;
     byId('checkoutMemberText').textContent=result.member.profile.name?'已帶入可用的會員資料，送出前請確認本次收件資訊。':'歡迎加入！可先到會員中心儲存個人資料，之後結帳就能自動帶入。';
-    byId('memberCheckoutNote').textContent='已登入會員，這次訂購會自動存入會員中心。修改這次的收件資訊不會更動會員預設資料。';fillMemberCheckout(result.member.profile);
+    byId('memberCheckoutNote').textContent='已登入會員，這次訂購會自動存入會員中心。修改這次的收件資訊不會更動會員預設資料。';fillMemberCheckout(result.member.profile);checkoutEditor.load(result.member.profile);
   }else if(!result.lineConfigured){byId('checkoutMemberLogin').hidden=true;byId('checkoutMemberText').textContent='會員登入準備中，目前可直接以訪客身分訂購。';}
 }).catch(error=>{byId('checkoutMemberText').textContent=error.message;});
 if(new URLSearchParams(location.search).has('memberLogin')){const url=new URL(location.href);url.searchParams.delete('memberLogin');history.replaceState(null,'',url.pathname+url.search+url.hash);}

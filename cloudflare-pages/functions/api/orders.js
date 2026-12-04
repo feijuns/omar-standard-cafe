@@ -270,6 +270,7 @@ export async function onRequestPost(context) {
     const submission = {keyHash:await hash(key),payloadHash:await hash(JSON.stringify(orderContent))};
     const previous = await repeatedSubmission(context.env,submission,member);
     if (previous) return previous;
+    order.deliveryDetail=globalThis.OmarAddress.formatted(order.shippingMethod,order.deliveryDetail);
     try { await saveOrder(context.env,order,member,submission); }
     catch (error) {
       const concurrent = await repeatedSubmission(context.env,submission,member);
