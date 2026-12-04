@@ -1,3 +1,4 @@
+import {ensureBindings} from '../../../lib/member-bindings.js';
 import { SESSION_COOKIE, cookie, ensureMembers, getMember, hash, json, lineConfigured, readCookie, sameOrigin, memberProfile } from '../../../lib/members.js';
 
 export async function onRequestGet({request,env}) {
@@ -7,7 +8,12 @@ export async function onRequestGet({request,env}) {
     await ensureMembers(env.DB);
     const member = await getMember(request,env.DB);
     const profile=member ? await memberProfile(env.DB,member) : null;
-    return json({ok:true,member:member ? {displayName:profile.name||member.display_name,memberCode:profile.memberCode,profile} : null,lineConfigured:lineConfigured(env)},200,member ? {} : {'set-cookie':cookie(SESSION_COOKIE,'',0)});
+    let storeLinked=false;
+    if(member){
+      await ensureBindings(env.DB);
+      storeLinked=Boolean(await env.DB.prepare('SELECT 1 FROM member_customer_bindings WHERE member_id=?').bind(member.id).first());
+    }
+    return json({ok:true,member:member ? {displayName:profile.name||member.display_name,memberCode:profile.memberCode,storeLinked,profile} : null,lineConfigured:lineConfigured(env)},200,member ? {} : {'set-cookie':cookie(SESSION_COOKIE,'',0)});
   } catch { return json({error:'暫時無法確認會員登入狀態，請稍後重試。'},503); }
 }
 
