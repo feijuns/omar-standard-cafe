@@ -879,6 +879,7 @@ dialog label { display: grid; gap: 8px; font-size: 14px; }
 #reasonLabel[hidden] { display: none; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: end; margin-top: 20px; }
 button:disabled { cursor: wait; opacity: .55; }
+.table-wrap table{min-width:0;width:100%;table-layout:fixed}.table-wrap th:first-child{width:44%}.table-wrap td,.table-wrap th{white-space:normal;overflow-wrap:anywhere}.table-wrap summary{cursor:pointer;min-height:44px;padding:10px 0}.table-wrap dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}.table-wrap dd{margin:0}.table-wrap li{margin:6px 0}@media(max-width:700px){.table-wrap thead{display:none}.table-wrap tr{display:flex;flex-wrap:wrap;align-items:center;padding:10px;border-bottom:1px solid var(--line)}.table-wrap td{border:0;padding:5px}.table-wrap td:first-child{width:100%}.table-wrap td:last-child{margin-left:auto}}
 </style>
 </head>
 <body>
@@ -916,37 +917,9 @@ button:disabled { cursor: wait; opacity: .55; }
       </div>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>訂單編號</th>
-              <th>訂單時間</th>
-              <th>訂購人姓名</th>
-              <th>訂購人電話</th>
-              <th>訂購人 Email</th>
-              <th>收件人姓名</th>
-              <th>收件人電話</th>
-              <th>商品名稱</th>
-              <th>規格</th>
-              <th>數量</th>
-              <th>單價</th>
-              <th>金額</th>
-              <th>售出金額</th>
-              <th>配送方式</th>
-              <th>配送資料</th>
-              <th>付款方式</th>
-              <th>備註</th>
-              <th>商品小計</th>
-              <th>運費</th>
-              <th>訂單總計</th>
-              <th>發票號碼</th>
-              <th>發票金額</th>
-              <th>收款日期</th>
-              <th>是否已出貨</th>
-              <th class="order-action">整筆訂單操作</th>
-            </tr>
-          </thead>
+          <thead><tr><th>訂單與明細</th><th>訂購人</th><th>配送方式</th><th>訂單總計</th><th>整筆訂單操作</th></tr></thead>
           <tbody id="adminRows">
-            <tr><td colspan="25">目前尚無訂單</td></tr>
+            <tr><td colspan="5">目前尚無訂單</td></tr>
           </tbody>
         </table>
       </div>
@@ -1019,18 +992,22 @@ function renderRows() {
   document.getElementById("orderCount").textContent = `${new Set(rows.map(row => row["訂單編號"])).size} 筆訂單`;
   document.getElementById("downloadPreview").disabled = deleted;
   if (!rows.length) {
-    body.innerHTML = '<tr><td colspan="25">' + (deleted ? '沒有符合條件的已刪除訂單' : '沒有符合條件的有效訂單') + '</td></tr>';
+    body.innerHTML = '<tr><td colspan="5">' + (deleted ? '沒有符合條件的已刪除訂單' : '沒有符合條件的有效訂單') + '</td></tr>';
     return;
   }
-  const seen = new Set();
-  body.innerHTML = rows.map(function(row) {
-    const id = row["訂單編號"];
-    const action = seen.has(id) ? '' : '<button type="button" class="' + (deleted ? 'quiet-button' : 'danger-button') + '" data-order-id="' + escapeHtml(id) + '">' + (deleted ? '復原整筆' : '刪除整筆') + '</button>';
-    seen.add(id);
-    return '<tr>' + headers.map(function(header) {
-      return '<td>' + escapeHtml(row[header] || "") + '</td>';
-    }).join("") + '<td class="order-action">' + action + '</td></tr>';
-  }).join("");
+  const groups=new Map();
+  for(const row of rows){
+    const id=row['訂單編號'];
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id).push(row);
+  }
+  body.innerHTML=Array.from(groups,([id,items])=>{
+    const first=items[0],value=key=>escapeHtml(first[key]);
+    const lineKeys=['商品名稱','規格','數量','單價','金額','售出金額'];
+    const lines=items.map(item=>'<li>'+lineKeys.map(key=>escapeHtml(key)+'：'+escapeHtml(item[key])).join(' · ')+'</li>').join('');
+    const detail=headers.filter(key=>!lineKeys.includes(key)).map(key=>'<dt>'+key+'</dt><dd>'+value(key)+'</dd>').join('');
+    return '<tr><td><details><summary>'+escapeHtml(id)+' · '+items.length+' 項</summary><ul>'+lines+'</ul><dl>'+detail+'</dl></details></td><td>'+value('訂購人姓名')+'</td><td>'+value('配送方式')+'</td><td>NT$ '+value('訂單總計')+'</td><td><button data-order-id="'+escapeHtml(id)+'">'+(deleted?'復原整筆':'刪除整筆')+'</button></td></tr>';
+  }).join('');
 }
 
 async function loadOrders() {
@@ -1038,7 +1015,7 @@ async function loadOrders() {
   const body = document.getElementById("adminRows");
   orderRows = [];
   document.getElementById("downloadPreview").disabled = true;
-  body.innerHTML = '<tr><td colspan="25">讀取訂單中...</td></tr>';
+  body.innerHTML = '<tr><td colspan="5">讀取訂單中...</td></tr>';
   try {
     const view = document.getElementById("orderView").value;
     const response = await fetch("/api/admin/orders?view=" + view, { headers: authHeaders(), cache: "no-store" });
@@ -1052,7 +1029,7 @@ async function loadOrders() {
     if (sequence !== loadSequence) return;
     orderRows = [];
     document.getElementById("orderCount").textContent = "";
-    body.innerHTML = '<tr><td colspan="25">' + escapeHtml(error.message) + '</td></tr>';
+    body.innerHTML = '<tr><td colspan="5">' + escapeHtml(error.message) + '</td></tr>';
     showToast(error.message);
   }
 }

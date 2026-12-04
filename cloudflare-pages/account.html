@@ -54,6 +54,7 @@
   body{background:var(--paper);color:var(--ink)}main{max-width:760px;padding-top:26px}.eyebrow{font-weight:bold;letter-spacing:.16em;color:var(--warm)}.panel,.order{border-radius:14px;background:white}.member-card{background:var(--ink);color:white;margin-top:16px}.member-card h2{font-size:17px;margin-bottom:8px}.code-row{display:flex;align-items:center;flex-wrap:wrap;gap:14px}.code-row strong{font-size:clamp(24px,6vw,36px);line-height:1.3}.member-card span{display:block;font-size:14px}.member-nav{display:flex;margin:18px 0;gap:4px}.member-nav a{flex:1;text-align:center;padding:11px 3px;text-decoration:none;border-bottom:2px solid var(--line)}.member-nav [aria-current=page]{border-color:var(--accent);color:var(--accent);font-weight:bold}.order details{margin-top:8px}.order summary{padding:10px 0;cursor:pointer}.coffee-row{display:flex;align-items:flex-start;gap:16px;padding:18px 0;border-bottom:1px solid var(--line)}.coffee-row img{width:clamp(66px,17vw,108px);height:auto;border-radius:8px}.coffee-row p{font-size:14px;margin:4px 0}.coffee-row .button{margin-top:6px;color:white;background:var(--ink)}.status{align-self:center}.member-nav a:focus-visible,summary:focus-visible{outline:3px solid #88765b}
 #message:empty{display:none}.member-card{padding:14px 18px}.member-card h2{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.member-nav{margin:10px 0}.order{margin-top:12px}.order-top{display:block}.order-states{display:flex;flex-wrap:wrap;gap:6px 16px;margin:6px 0 0;font-size:14px}.order-states b{font-weight:600}.order summary{min-height:44px}#copyCode{min-width:6em}#ordersPanel>.actions{justify-content:space-between;margin-top:12px}
 </style>
+<link rel="stylesheet" href="/assets/delivery-editor.css">
 </head>
 <body>
   <header>
@@ -92,9 +93,9 @@
           <div class="profile-grid">
             <label>收件人姓名<input name="recipientName" maxlength="80" autocomplete="shipping name"></label>
             <label>收件人電話<input name="recipientPhone" type="tel" maxlength="30" autocomplete="shipping tel"></label>
-            <label>配送方式<select name="shippingMethod"><option>中華郵政宅配</option><option>7-11 店到店</option><option>全家店到店</option></select></label>
+            <label>預設配送方式<select name="shippingMethod"><option>中華郵政宅配</option><option>7-11 店到店</option><option>全家店到店</option></select></label>
             <label class="wide"><span id="profileDeliveryLabel">宅配地址</span><input name="deliveryDetail" maxlength="300" placeholder="請填寫縣市、鄉鎮市區與詳細地址"></label>
-          </div>
+          <div class="wide delivery-tools" id="profileTools"></div></div>
           <div class="actions"><button type="submit" id="saveProfile">儲存個人資料</button><span id="profileStatus" role="status" aria-live="polite"></span></div>
         </form><div class="actions"><button id="logoutButton">登出會員</button></div>
       </section>
@@ -110,6 +111,7 @@
     <details><summary>會員資料使用說明</summary><p>登入時取得 LINE 帳號識別碼與顯示名稱，用於建立會員、識別本人訂單及發送出貨通知。訂購時填寫的收件資料用於聯繫、付款核對與配送。可在個人資料頁修改聯絡與預設收件資訊；若需解除綁定、刪除會員或提出其他資料處理需求，請透過官方 LINE 聯繫店家。</p></details>
   </main>
 <script src="/assets/coffee-catalog.js"></script>
+<script src="/assets/delivery-editor.js"></script>
 <script src="/assets/taiwan-address.js"></script>
 <script>
 const byId=id=>document.getElementById(id);
@@ -124,6 +126,7 @@ const positions=new Map();
 let copyTimer;
 let currentProfile=null;
 const profileForm=byId('profileForm');
+const profileEditor=deliveryEditor(profileForm.elements.shippingMethod,profileForm.elements.deliveryDetail,byId('profileTools'));
 function deliveryLabel(){const shop=profileForm.elements.shippingMethod.value!=='中華郵政宅配';byId('profileDeliveryLabel').textContent=shop?'取件門市名稱或店號':'宅配地址';profileForm.elements.deliveryDetail.placeholder=shop?'請填寫對應超商的門市名稱或店號':'請填寫縣市、鄉鎮市區與詳細地址';}
 const tabs=['orders','coffee','profile'];
 function showTab(){
@@ -184,11 +187,11 @@ function orderHeader(order){
   return '<div class="order-top"><h3 class="order-id">'+escapeHtml(name)+'</h3><span class="muted">'+escapeHtml(orderTime(order.createdAt))+' · '+money(p?.synced?p.total:order.total)+'</span>'
     +'<div class="order-states"><span>付款　<b>'+escapeHtml(payment)+'</b></span><span>出貨　<b>'+escapeHtml(shipping)+'</b></span></div></div>';
 }
-profileForm.elements.shippingMethod.addEventListener('change',()=>{profileForm.elements.deliveryDetail.value='';deliveryLabel();byId('profileStatus').textContent='配送方式已變更，請重新填寫地址或門市，再儲存資料。';});
+profileForm.elements.shippingMethod.addEventListener('change',()=>{deliveryLabel();byId('profileStatus').textContent='儲存後會記住各配送方式的資料。';});
 profileForm.addEventListener('input',()=>{byId('profileStatus').textContent='尚有未儲存的修改。';});
 profileForm.addEventListener('submit',async event=>{
   event.preventDefault();const addressError=globalThis.OmarAddress.addressError(profileForm.elements.shippingMethod.value,profileForm.elements.deliveryDetail.value);if(addressError){byId('profileStatus').textContent=addressError;profileForm.elements.deliveryDetail.focus();return;}byId('saveProfile').disabled=true;byId('profileStatus').textContent='儲存中…';
-  try{const data=Object.fromEntries(new FormData(profileForm));const response=await fetch('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');currentProfile=result.profile;byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent='已儲存，下次結帳會自動帶入。';}
+  try{const data=Object.fromEntries(new FormData(profileForm));data.destinations=profileEditor.changes();const response=await fetch('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');currentProfile=result.profile;profileEditor.load(currentProfile,true);byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent='已儲存，下次結帳會自動帶入。';}
   catch(error){byId('profileStatus').textContent=error.message;}
   finally{byId('saveProfile').disabled=false;}
 });
@@ -223,7 +226,7 @@ async function loadSession() {
     if(result.member){
       byId('memberName').textContent=result.member.displayName+'，你好';byId('memberNumber').textContent=result.member.memberCode;byId('bindingStatus').textContent=result.member.storeLinked?'門市紀錄已連結':'到店結帳時可出示此編號';byId('copyStatus').textContent='';
       currentProfile=result.member.profile;for(const key of ['name','phone','email','recipientName','recipientPhone','shippingMethod','deliveryDetail'])profileForm.elements[key].value=currentProfile[key]||'';
-      deliveryLabel();byId('memberPanel').hidden=false;byId('message').textContent='';showTab();
+      profileEditor.load(currentProfile,true);deliveryLabel();byId('memberPanel').hidden=false;byId('message').textContent='';showTab();
     }
     else{
       byId('loginPanel').hidden=false;byId('loginButton').hidden=!result.lineConfigured;byId('loginUnavailable').hidden=result.lineConfigured;
