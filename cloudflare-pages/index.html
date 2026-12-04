@@ -2669,12 +2669,17 @@ function renderOrderReceipt(receipt) {
     ...receipt.items.map(item=>item.name+' / '+item.variant+' × '+item.quantity+'：'+formatCurrency(item.price*item.quantity)),
     '商品小計：'+formatCurrency(receipt.totals.subtotal),'運費：'+formatCurrency(receipt.totals.shipping),
     '總計：'+formatCurrency(receipt.totals.total),'付款方式：'+receipt.paymentMethod].join('\n');
+  const shareData={title:'Omar Standard Cafe 訂單明細',text:summary};
+  const canShare=typeof globalThis.navigator?.share==='function' && (!navigator.canShare || navigator.canShare(shareData));
   element.innerHTML = '<small>ORDER RECEIPT</small><h3>訂單已收到</h3><div class="receipt-lines">'+escapeHtml(summary.split('\n').slice(1).join('\n'))+'</div>'
     +(receipt.paymentMethod==='取貨付款'?'<p>取貨時付款即可。</p>':'')
-    +'<div class="receipt-actions"><button type="button" data-save>儲存訂單明細</button><button type="button" data-copy>複製訂單摘要</button></div><p role="status"></p>'
+    +'<div class="receipt-actions">'+(canShare?'<button type="button" data-share>分享訂單明細</button>':'')+'<button type="button" data-save>儲存訂單明細</button><button type="button" data-copy>複製訂單摘要</button></div><p role="status"></p>'
     +(receipt.memberOrder?'<a href="/account#orders">查看我的訂單</a>':'<p>關閉分頁前，記得留存明細。</p>');
   element.onclick=async event=>{
-    if(event.target.matches('[data-save]')){
+    if(event.target.matches('[data-share]')){
+      try{await navigator.share(shareData);}
+      catch(error){if(error.name!=='AbortError')element.querySelector('[role=status]').textContent='無法開啟分享，請使用複製或儲存明細。';}
+    }else if(event.target.matches('[data-save]')){
       const url=URL.createObjectURL(new Blob([summary],{type:'text/plain;charset=utf-8'}));
       const link=document.createElement('a');link.href=url;link.download=receipt.id+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
     }else if(event.target.matches('[data-copy]')){
