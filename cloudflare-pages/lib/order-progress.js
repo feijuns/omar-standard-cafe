@@ -7,6 +7,7 @@ export async function ensureProgress(db){
     db.prepare(`CREATE TABLE IF NOT EXISTS member_order_progress (hub_order_id TEXT PRIMARY KEY,source TEXT NOT NULL,external_order_id TEXT NOT NULL,
       revision INTEGER NOT NULL,total INTEGER NOT NULL,amount_paid INTEGER NOT NULL,paid_at TEXT NOT NULL,is_shipped INTEGER NOT NULL,shipped_at TEXT NOT NULL,
       shipping_method TEXT NOT NULL,is_deleted INTEGER NOT NULL,updated_at TEXT NOT NULL,synced_at TEXT NOT NULL)`),
+    db.prepare("CREATE TABLE IF NOT EXISTS web_progress_owner (order_id TEXT PRIMARY KEY, edit_key TEXT NOT NULL)"),
     db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS member_progress_source_idx ON member_order_progress(source,external_order_id) WHERE external_order_id<>\'\''),
     db.prepare(`CREATE TABLE IF NOT EXISTS member_shipment_notifications (hub_order_id TEXT NOT NULL,member_id TEXT NOT NULL,retry_key TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,first_attempt_at INTEGER,error TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL,
@@ -28,8 +29,8 @@ export async function applyProgress(db,rows){
   for(const row of rows){
     statements.push(db.prepare(`INSERT INTO member_order_progress (hub_order_id,source,external_order_id,revision,total,amount_paid,paid_at,is_shipped,shipped_at,shipping_method,is_deleted,updated_at,synced_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(hub_order_id) DO UPDATE SET source=excluded.source,external_order_id=excluded.external_order_id,
-      revision=excluded.revision,total=excluded.total,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at,is_shipped=excluded.is_shipped,
-      shipped_at=excluded.shipped_at,shipping_method=excluded.shipping_method,is_deleted=excluded.is_deleted,updated_at=excluded.updated_at,synced_at=excluded.synced_at
+      revision=excluded.revision,total=excluded.total,amount_paid=CASE WHEN excluded.source='online' AND EXISTS(SELECT 1 FROM web_progress_owner WHERE order_id=excluded.external_order_id) THEN member_order_progress.amount_paid ELSE excluded.amount_paid END,paid_at=CASE WHEN excluded.source='online' AND EXISTS(SELECT 1 FROM web_progress_owner WHERE order_id=excluded.external_order_id) THEN member_order_progress.paid_at ELSE excluded.paid_at END,is_shipped=CASE WHEN excluded.source='online' AND EXISTS(SELECT 1 FROM web_progress_owner WHERE order_id=excluded.external_order_id) THEN member_order_progress.is_shipped ELSE excluded.is_shipped END,
+      shipped_at=CASE WHEN excluded.source='online' AND EXISTS(SELECT 1 FROM web_progress_owner WHERE order_id=excluded.external_order_id) THEN member_order_progress.shipped_at ELSE excluded.shipped_at END,shipping_method=excluded.shipping_method,is_deleted=excluded.is_deleted,updated_at=excluded.updated_at,synced_at=excluded.synced_at
       WHERE excluded.revision>member_order_progress.revision`).bind(row.hubOrderId,row.source,row.externalOrderId,row.revision,row.total,row.amountPaid,row.paidAt,row.isShipped?1:0,row.shippedAt,row.shippingMethod,row.isDeleted?1:0,row.updatedAt,now));
     if(row.notifyShipment&&row.isShipped&&!row.isDeleted){
       // Identify recipients only through a native member order or an explicitly shared CRM receipt.

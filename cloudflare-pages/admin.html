@@ -880,7 +880,7 @@ dialog label { display: grid; gap: 8px; font-size: 14px; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: end; margin-top: 20px; }
 button:disabled { cursor: wait; opacity: .55; }
 .table-wrap table{min-width:0;width:100%;table-layout:fixed}.table-wrap th:first-child{width:44%}.table-wrap td,.table-wrap th{white-space:normal;overflow-wrap:anywhere}.table-wrap summary{cursor:pointer;min-height:44px;padding:10px 0}.table-wrap dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}.table-wrap dd{margin:0}.table-wrap li{margin:6px 0}@media(max-width:700px){.table-wrap thead{display:none}.table-wrap tr{display:flex;flex-wrap:wrap;align-items:center;padding:10px;border-bottom:1px solid var(--line)}.table-wrap td{border:0;padding:5px}.table-wrap td:first-child{width:100%}.table-wrap td:last-child{margin-left:auto}}
-</style>
+.progress-form{display:grid;gap:.65rem;max-width:20rem;padding:.8rem 0}.progress-form label{display:block}.progress-form input:not([type=checkbox]){display:block;width:100%}</style>
 </head>
 <body>
 
@@ -1002,14 +1002,32 @@ function renderRows() {
     groups.get(id).push(row);
   }
   body.innerHTML=Array.from(groups,([id,items])=>{
-    const first=items[0],value=key=>escapeHtml(first[key]);
+    const first=items[0],value=key=>escapeHtml(key==='訂單時間' && Number.isFinite(Date.parse(first[key])) ? new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(first[key])) : first[key]);
     const lineKeys=['商品名稱','規格','數量','單價','金額','售出金額'];
     const lines=items.map(item=>'<li>'+lineKeys.map(key=>escapeHtml(key)+'：'+escapeHtml(item[key])).join(' · ')+'</li>').join('');
-    const detail=headers.filter(key=>!lineKeys.includes(key)).map(key=>'<dt>'+key+'</dt><dd>'+value(key)+'</dd>').join('');
-    return '<tr><td><details><summary>'+escapeHtml(id)+' · '+items.length+' 項</summary><ul>'+lines+'</ul><dl>'+detail+'</dl></details></td><td>'+value('訂購人姓名')+'</td><td>'+value('配送方式')+'</td><td>NT$ '+value('訂單總計')+'</td><td><button data-order-id="'+escapeHtml(id)+'">'+(deleted?'復原整筆':'刪除整筆')+'</button></td></tr>';
+    const detail=[...headers,'實收金額','出貨日期'].filter(key=>!lineKeys.includes(key)).map(key=>'<dt>'+key+'</dt><dd>'+value(key)+'</dd>').join('');
+    const dateInput=v=>{if(!v)return '';const t=new Date(v);return Number.isFinite(t.getTime())?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(t):''};
+    const editor=deleted?'':'<details><summary>設定付款與出貨</summary><form class="progress-form" data-id="'+escapeHtml(id)+'" data-version="'+value('progressVersion')+'"><label>實收金額<input required type="number" min="0" step="1" name="amount" value="'+(value('實收金額')||'0')+'"></label><label>收款日期<input type="date" name="paid" value="'+dateInput(first['收款日期'])+'"></label><label><input type="checkbox" name="shipped" '+(first['是否已出貨']==='是'?'checked':'')+'> 已出貨</label><label>出貨日期<input type="date" name="shippingDate" value="'+dateInput(first['出貨日期'])+'"></label><small>儲存後，這筆訂單的收款與出貨以官網為準。勾選已出貨會排入會員 LINE 通知。</small><button>儲存進度</button></form></details>';
+    return '<tr><td><details><summary>'+escapeHtml(id)+' · '+items.length+' 項</summary><ul>'+lines+'</ul><dl>'+detail+'</dl></details></td><td>'+value('訂購人姓名')+'</td><td>'+value('配送方式')+'</td><td>NT$ '+value('訂單總計')+'</td><td>'+editor+'<button data-order-id="'+escapeHtml(id)+'">'+(deleted?'復原整筆':'刪除整筆')+'</button></td></tr>';
   }).join('');
 }
 
+document.getElementById('adminRows').addEventListener('submit',async event=>{
+  const form=event.target;
+  if(!form.matches('.progress-form'))return;
+  event.preventDefault();
+  const f=form.elements;
+  if(!f.shipped.checked && f.shippingDate.value){showToast('請勾選已出貨，或清除出貨日期');return;}
+  form.querySelector('button').disabled=true;
+  try{
+    const response=await fetch('/api/admin/orders',{method:'PUT',headers:{...authHeaders(),'content-type':'application/json'},body:JSON.stringify({
+      orderId:form.dataset.id,version:form.dataset.version,amountPaid:Number(f.amount.value),paidAt:f.paid.value,shipped:f.shipped.checked,shippedAt:f.shippingDate.value
+    })});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error);
+    await loadOrders();showToast('付款與出貨進度已儲存');
+  }catch(error){showToast(error.message);form.querySelector('button').disabled=false}
+});
 async function loadOrders() {
   const sequence = ++loadSequence;
   const body = document.getElementById("adminRows");

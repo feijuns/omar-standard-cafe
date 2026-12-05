@@ -11,8 +11,7 @@ import { onRequestGet as memberOrders } from '../cloudflare-pages/functions/api/
 import { onRequestPost as createOrder } from '../cloudflare-pages/functions/api/orders.js';
 
 const schema = await readFile(new URL('../cloudflare-pages/schema.sql',import.meta.url),'utf8');
-const adminSource = await readFile(new URL('../cloudflare-pages/functions/api/admin/orders.js',import.meta.url),'utf8');
-const admin = await import(`data:text/javascript;base64,${Buffer.from(adminSource).toString('base64')}`);
+import * as admin from '../cloudflare-pages/functions/api/admin/orders.js';
 const origin='https://omar-standard-cafe.pages.dev';
 const now=()=>Math.floor(Date.now()/1000);
 function database() {

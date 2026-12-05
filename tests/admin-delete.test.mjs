@@ -4,8 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = await readFile(new URL('../cloudflare-pages/functions/api/admin/orders.js', import.meta.url), 'utf8');
-const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+import * as api from '../cloudflare-pages/functions/api/admin/orders.js';
 const schema = await readFile(new URL('../cloudflare-pages/schema.sql', import.meta.url), 'utf8');
 const id = 'OSC-202611290001-TEST0001';
 

@@ -1,3 +1,4 @@
+import { ensureProgress, sendShipmentNotifications } from '../../../lib/order-progress.js';
 const ADMIN_EMAIL = "feijuns@gmail.com";
 // Deployment-safe fallback. Only the SHA-256 digest is stored in source, never
 // the admin token itself, so a Pages redeploy cannot silently remove access.
@@ -60,12 +61,13 @@ export async function onRequestGet(context) {
 
     const archived = new URL(context.request.url).searchParams.get("view") === "deleted";
     if (archived) await ensureArchive(context.env.DB);
+    await ensureProgress(context.env.DB);
     const orderTable = archived ? "deleted_orders" : "orders";
     const itemTable = archived ? "deleted_order_items" : "order_items";
     const result = await context.env.DB.prepare(`
       SELECT
         orders.id,
-        orders.created_at,
+        orders.created_at, p.amount_paid, p.paid_at, p.is_shipped, p.shipped_at, p.synced_at, owner.edit_key,
         orders.customer_name,
         orders.customer_phone,
         orders.customer_email,
@@ -85,6 +87,8 @@ export async function onRequestGet(context) {
         order_items.unit_price,
         order_items.line_total
       FROM ${orderTable} AS orders
+      LEFT JOIN member_order_progress p ON p.external_order_id=orders.id AND p.source='online'
+      LEFT JOIN web_progress_owner owner ON owner.order_id=orders.id
       JOIN ${itemTable} AS order_items ON order_items.order_id = orders.id
       ORDER BY orders.created_at DESC, order_items.id ASC
       LIMIT 1000
@@ -113,8 +117,12 @@ export async function onRequestGet(context) {
       "訂單總計": rowValue(row.total),
       "發票號碼": "",
       "發票金額": "",
-      "收款日期": "",
-      "是否已出貨": "否",
+      "實收金額": rowValue(row.amount_paid),
+      "收款日期": rowValue(row.paid_at),
+      "出貨日期": rowValue(row.shipped_at),
+      "官網管理進度": row.edit_key ? "是" : "否",
+      progressVersion: (row.synced_at || "") + "|" + (row.edit_key || ""),
+      "是否已出貨": row.is_shipped ? "是" : "否",
       ...(archived ? { "刪除時間": rowValue(row.deleted_at), "刪除原因": rowValue(row.delete_reason) } : {}),
     }));
 
@@ -188,3 +196,44 @@ async function changeOrder(context, restore) {
 
 export const onRequestDelete = (context) => changeOrder(context, false);
 export const onRequestPatch = (context) => changeOrder(context, true);
+
+export async function onRequestPut(context) {
+  const {request,env}=context;
+  if (!await isAdmin(request,env)) return json({error:"需要後台權限"},{status:401});
+  if (request.headers.get("origin") !== new URL(request.url).origin) return json({error:"請從管理後台操作"},{status:403});
+  const data = await request.json().catch(()=>null);
+  if (!data || typeof data.orderId !== "string" || typeof data.version !== "string" ||
+      !Number.isSafeInteger(data.amountPaid) || data.amountPaid < 0 || typeof data.shipped !== "boolean")
+    return json({error:"請確認實收金額與出貨狀態"},{status:400});
+  const validDate = value => value === "" || (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(value));
+  if (!validDate(data.paidAt) || !validDate(data.shippedAt) || (!data.shipped && data.shippedAt))
+    return json({error:"請確認收款與出貨日期"},{status:400});
+  const db=env.DB, id=data.orderId, key=crypto.randomUUID(), now=new Date().toISOString();
+  await ensureProgress(db);
+  const result=await db.batch([
+    db.prepare(`INSERT INTO web_progress_owner(order_id,edit_key)
+      SELECT o.id,? FROM orders o LEFT JOIN member_order_progress p ON p.source='online' AND p.external_order_id=o.id
+      WHERE o.id=? AND (COALESCE(p.synced_at,'')||'|'||COALESCE((SELECT edit_key FROM web_progress_owner WHERE order_id=o.id),''))=? AND COALESCE(p.is_deleted,0)=0
+      ON CONFLICT(order_id) DO UPDATE SET edit_key=excluded.edit_key`).bind(key,id,data.version),
+    db.prepare(`INSERT INTO member_order_progress
+      (hub_order_id,source,external_order_id,revision,total,amount_paid,paid_at,is_shipped,shipped_at,shipping_method,is_deleted,updated_at,synced_at)
+      SELECT COALESCE(p.hub_order_id,'WEB-'||o.id),'online',o.id,0,COALESCE(p.total,o.total),?,?,?,?,o.shipping_method,0,?,?
+      FROM orders o JOIN web_progress_owner a ON a.order_id=o.id LEFT JOIN member_order_progress p ON p.external_order_id=o.id AND p.source='online'
+      WHERE o.id=? AND a.edit_key=? ON CONFLICT(hub_order_id) DO UPDATE SET amount_paid=excluded.amount_paid,paid_at=excluded.paid_at,
+      is_shipped=excluded.is_shipped,shipped_at=excluded.shipped_at,updated_at=excluded.updated_at,synced_at=excluded.synced_at`)
+      .bind(data.amountPaid,data.paidAt,Number(data.shipped),data.shippedAt,now,now,id,key),
+    db.prepare(`INSERT OR IGNORE INTO member_shipment_notifications(hub_order_id,member_id,retry_key,state,updated_at)
+      SELECT p.hub_order_id,m.member_id,?,'pending',? FROM web_progress_owner a JOIN member_orders m ON m.order_id=a.order_id
+      JOIN member_order_progress p ON p.source='online' AND p.external_order_id=a.order_id
+      WHERE a.order_id=? AND a.edit_key=? AND p.is_shipped=1
+      ON CONFLICT(hub_order_id,member_id) DO UPDATE SET state='pending',updated_at=excluded.updated_at
+      WHERE member_shipment_notifications.state='cancelled'`).bind(crypto.randomUUID(),now,id,key),
+    db.prepare(`UPDATE member_shipment_notifications SET state='cancelled',updated_at=? WHERE state IN ('pending','failed','not_friend','unavailable')
+      AND hub_order_id IN (SELECT p.hub_order_id FROM member_order_progress p JOIN web_progress_owner a ON a.order_id=p.external_order_id
+      WHERE p.source='online' AND a.order_id=? AND a.edit_key=? AND p.is_shipped=0)`).bind(now,id,key)
+  ]);
+  const changes=result[0].meta?.changes ?? result[0].changes;
+  if (changes && data.shipped && context.waitUntil) context.waitUntil(sendShipmentNotifications(db,env));
+  return changes ? json({ok:true}) : json({error:"訂單已有更新，請重新整理後再修改"},{status:409});
+}

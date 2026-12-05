@@ -94,3 +94,19 @@ test('shared historical progress and shipment notifications follow verified bind
   const history=(await(await memberOrders({request:memberRequest('b'),env:{DB:db}})).json()).orders;assert.equal(history[0].progress.paymentStatus,'已付款');assert.equal(db.sqlite.prepare('SELECT member_id FROM member_shipment_notifications').get().member_id,'b');
   db.sqlite.prepare("DELETE FROM member_customer_bindings WHERE member_id='b'").run();const mock=t.mock.method(globalThis,'fetch',()=>{throw Error('No push after unlink');});await sendShipmentNotifications(db,{LINE_CHANNEL_ACCESS_TOKEN:'test'});assert.equal(mock.mock.callCount(),0);assert.equal(db.sqlite.prepare('SELECT state FROM member_shipment_notifications').get().state,'cancelled');db.sqlite.close();
 });
+
+test('官網設定收款與出貨後立即反映在會員頁，拒絕舊表單並保護人工確認的金額',async()=>{
+  const {onRequestPut:put}=await import('../cloudflare-pages/functions/api/admin/orders.js');
+  const db=await memberDatabase();
+  const env={DB:db,ADMIN_TOKEN:'local-only'};
+  const save=(version,amountPaid,shipped)=>put({env,request:new Request('https://store.test/api/admin/orders',{method:'PUT',headers:{origin:'https://store.test','x-admin-token':'local-only'},body:JSON.stringify({orderId:'OSC-test',version,amountPaid,shipped,paidAt:'',shippedAt:''})})});
+  assert.equal((await save('|',200,true)).status,200);
+  assert.equal((await save('|',560,false)).status,409);
+  await applyProgress(db,[row({amountPaid:560,isShipped:false})]);
+  const data=await (await memberOrders({request:memberRequest(),env})).json();
+  assert.equal(data.orders[0].progress.paymentStatus,'部分付款');
+  assert.equal(data.orders[0].progress.shippingStatus,'已出貨');
+  assert.equal(data.orders[0].progress.amountDue,360);
+  assert.equal(db.sqlite.prepare('SELECT count(*) n FROM member_shipment_notifications').get().n,1);
+  db.sqlite.close();
+});

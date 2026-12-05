@@ -2,13 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const sourcePath = new URL("../cloudflare-pages/functions/api/admin/orders.js", import.meta.url);
-const source = await readFile(sourcePath, "utf8");
-const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-const { onRequestGet } = await import(moduleUrl);
-
+import {onRequestGet} from '../cloudflare-pages/functions/api/admin/orders.js';
 function dbReturningNoOrders() {
   return {
+    async batch(){return []},
     prepare() {
       return { all: async () => ({ results: [] }) };
     },
