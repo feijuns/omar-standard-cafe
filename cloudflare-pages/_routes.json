@@ -1,6 +1,13 @@
 {
   "version": 1,
-  "include": ["/api/*"],
+  "include": [
+    "/api/*",
+    "/admin",
+    "/admin.html",
+    "/account",
+    "/account.html",
+    "/",
+    "/index.html"
+  ],
   "exclude": []
 }
-
