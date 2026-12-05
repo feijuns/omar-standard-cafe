@@ -71,12 +71,20 @@ export function memberCode(number) { return 'OSC-' + String(number).padStart(6,'
 export async function memberProfile(db, member) {
   const row = await db.prepare('SELECT * FROM member_profiles WHERE member_id=?').bind(member.id).first();
   if (!row) throw new Error('Missing member profile');
+  // Only an order explicitly linked to this signed-in member can seed a new profile.
+  let needsConfirmation=false;
+  if (!row.updated_at && !row.name && !row.phone && !row.deliveryDetail) {
+    const draft=await db.prepare(`SELECT o.customer_name AS name,o.customer_phone AS phone,o.customer_email AS email,
+      o.recipient_name AS recipientName,o.recipient_phone AS recipientPhone,o.shipping_method AS shippingMethod,o.delivery_detail AS deliveryDetail
+      FROM member_orders m JOIN orders o ON o.id=m.order_id WHERE m.member_id=? ORDER BY o.created_at DESC,o.id DESC LIMIT 1`).bind(member.id).first();
+    if(draft){Object.assign(row,draft);needsConfirmation=true;}
+  }
   const saved=await db.prepare('SELECT method,detail FROM member_destinations WHERE member_id=?').bind(member.id).all();
   const destinations=Object.fromEntries([[row.shippingMethod,row.deliveryDetail],...saved.results.map(r=>[r.method,r.detail])]);
   for(const [method,detail] of Object.entries(destinations)){
     if(globalThis.OmarAddress.addressError(method,detail))destinations[method]='';
   }
-  return {destinations,memberCode:memberCode(row.number),name:row.name,phone:row.phone,email:row.email,
+  return {needsConfirmation,destinations,memberCode:memberCode(row.number),name:row.name,phone:row.phone,email:row.email,
     recipientName:row.recipientName,recipientPhone:row.recipientPhone,shippingMethod:row.shippingMethod,deliveryDetail:destinations[row.shippingMethod]};
 }
 

@@ -210,6 +210,9 @@ export async function onRequestPut(context) {
   if (!validDate(data.paidAt) || !validDate(data.shippedAt) || (!data.shipped && data.shippedAt))
     return json({error:"請確認收款與出貨日期"},{status:400});
   const db=env.DB, id=data.orderId, key=crypto.randomUUID(), now=new Date().toISOString();
+  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+  if(data.shipped && !data.shippedAt)data.shippedAt=today;
+  if(data.amountPaid>0 && !data.paidAt)data.paidAt=today;
   await ensureProgress(db);
   const result=await db.batch([
     db.prepare(`INSERT INTO web_progress_owner(order_id,edit_key)

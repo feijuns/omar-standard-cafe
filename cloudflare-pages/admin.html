@@ -880,7 +880,7 @@ dialog label { display: grid; gap: 8px; font-size: 14px; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: end; margin-top: 20px; }
 button:disabled { cursor: wait; opacity: .55; }
 .table-wrap table{min-width:0;width:100%;table-layout:fixed}.table-wrap th:first-child{width:44%}.table-wrap td,.table-wrap th{white-space:normal;overflow-wrap:anywhere}.table-wrap summary{cursor:pointer;min-height:44px;padding:10px 0}.table-wrap dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}.table-wrap dd{margin:0}.table-wrap li{margin:6px 0}@media(max-width:700px){.table-wrap thead{display:none}.table-wrap tr{display:flex;flex-wrap:wrap;align-items:center;padding:10px;border-bottom:1px solid var(--line)}.table-wrap td{border:0;padding:5px}.table-wrap td:first-child{width:100%}.table-wrap td:last-child{margin-left:auto}}
-.progress-form{display:grid;gap:.65rem;max-width:20rem;padding:.8rem 0}.progress-form label{display:block}.progress-form input:not([type=checkbox]){display:block;width:100%}</style>
+.progress-form{display:grid;gap:.65rem;max-width:20rem;padding:.8rem 0}.progress-form label{display:block}.progress-form .shipped-toggle{display:flex;align-items:center;gap:.6rem;min-height:44px;cursor:pointer}.progress-form .shipped-toggle input{width:1.2rem;height:1.2rem;min-height:0;margin:0;accent-color:var(--ink,#303940)}.progress-form button{padding:.6rem;background:#303940;color:white;border:0;border-radius:5px}.progress-form input:not([type=checkbox]){display:block;width:100%}</style>
 </head>
 <body>
 
@@ -1007,11 +1007,20 @@ function renderRows() {
     const lines=items.map(item=>'<li>'+lineKeys.map(key=>escapeHtml(key)+'：'+escapeHtml(item[key])).join(' · ')+'</li>').join('');
     const detail=[...headers,'實收金額','出貨日期'].filter(key=>!lineKeys.includes(key)).map(key=>'<dt>'+key+'</dt><dd>'+value(key)+'</dd>').join('');
     const dateInput=v=>{if(!v)return '';const t=new Date(v);return Number.isFinite(t.getTime())?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(t):''};
-    const editor=deleted?'':'<details><summary>設定付款與出貨</summary><form class="progress-form" data-id="'+escapeHtml(id)+'" data-version="'+value('progressVersion')+'"><label>實收金額<input required type="number" min="0" step="1" name="amount" value="'+(value('實收金額')||'0')+'"></label><label>收款日期<input type="date" name="paid" value="'+dateInput(first['收款日期'])+'"></label><label><input type="checkbox" name="shipped" '+(first['是否已出貨']==='是'?'checked':'')+'> 已出貨</label><label>出貨日期<input type="date" name="shippingDate" value="'+dateInput(first['出貨日期'])+'"></label><small>儲存後，這筆訂單的收款與出貨以官網為準。勾選已出貨會排入會員 LINE 通知。</small><button>儲存進度</button></form></details>';
+    const editor=deleted?'':'<details><summary>設定付款與出貨</summary><form class="progress-form" data-id="'+escapeHtml(id)+'" data-version="'+value('progressVersion')+'"><label>實收金額<input required type="number" min="0" step="1" name="amount" value="'+(value('實收金額')||'0')+'"></label><label>收款日期<input type="date" name="paid" value="'+dateInput(first['收款日期'])+'"></label><label class="shipped-toggle"><input type="checkbox" name="shipped" '+(first['是否已出貨']==='是'?'checked':'')+'> 已出貨</label><label>出貨日期<input type="date" name="shippingDate" value="'+dateInput(first['出貨日期'])+'"></label><small>儲存後，這筆訂單的收款與出貨以官網為準。勾選已出貨會排入會員 LINE 通知。</small><button>儲存進度</button></form></details>';
     return '<tr><td><details><summary>'+escapeHtml(id)+' · '+items.length+' 項</summary><ul>'+lines+'</ul><dl>'+detail+'</dl></details></td><td>'+value('訂購人姓名')+'</td><td>'+value('配送方式')+'</td><td>NT$ '+value('訂單總計')+'</td><td>'+editor+'<button data-order-id="'+escapeHtml(id)+'">'+(deleted?'復原整筆':'刪除整筆')+'</button></td></tr>';
   }).join('');
 }
 
+function taipeiToday(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+document.getElementById('adminRows').addEventListener('input',event=>{
+  const f=event.target.closest('.progress-form')?.elements;
+  if(!f)return;
+  if(event.target===f.shipped)f.shippingDate.value=f.shipped.checked?(f.shippingDate.value||taipeiToday()):'';
+  if(event.target===f.amount && Number(f.amount.value)>0 && !f.paid.value){f.paid.value=taipeiToday();f.paid.dataset.auto='1';}
+  if(event.target===f.paid)delete f.paid.dataset.auto;
+  if(event.target===f.amount && !Number(f.amount.value) && f.paid.dataset.auto){f.paid.value='';delete f.paid.dataset.auto;}
+});
 document.getElementById('adminRows').addEventListener('submit',async event=>{
   const form=event.target;
   if(!form.matches('.progress-form'))return;

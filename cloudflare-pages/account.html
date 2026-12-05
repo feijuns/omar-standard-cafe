@@ -83,6 +83,7 @@
       <section id="coffeePanel" class="panel" hidden><h2>我買過的咖啡</h2><div id="coffee" aria-live="polite"></div></section>
       <section id="profilePanel" aria-label="個人資料" class="panel">
         <h2>個人資料</h2><p class="muted">姓名與電話為必填。這裡的變更用於之後的訂購，不會修改已送出的訂單。</p>
+        <p id="reviewOrderProfile" hidden>已帶入你上次訂購時填寫的資料。請確認聯絡人和收件資料，再按「確認並儲存」。</p>
         <form id="profileForm">
           <div class="profile-grid">
             <label>姓名<input name="name" maxlength="80" autocomplete="name" required></label>
@@ -191,7 +192,7 @@ profileForm.elements.shippingMethod.addEventListener('change',()=>{deliveryLabel
 profileForm.addEventListener('input',()=>{byId('profileStatus').textContent='尚有未儲存的修改。';});
 profileForm.addEventListener('submit',async event=>{
   event.preventDefault();const addressError=globalThis.OmarAddress.addressError(profileForm.elements.shippingMethod.value,profileForm.elements.deliveryDetail.value);if(addressError){byId('profileStatus').textContent=addressError;profileForm.elements.deliveryDetail.focus();return;}byId('saveProfile').disabled=true;byId('profileStatus').textContent='儲存中…';
-  try{const data=Object.fromEntries(new FormData(profileForm));data.destinations=profileEditor.changes();const response=await fetch('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');currentProfile=result.profile;profileEditor.load(currentProfile,true);byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent='已儲存，下次結帳會自動帶入。';}
+  try{const data=Object.fromEntries(new FormData(profileForm));data.destinations=profileEditor.changes();const response=await fetch('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');currentProfile=result.profile;byId("reviewOrderProfile").hidden=true;byId("saveProfile").textContent="儲存個人資料";profileEditor.load(currentProfile,true);byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent='已儲存，下次結帳會自動帶入。';}
   catch(error){byId('profileStatus').textContent=error.message;}
   finally{byId('saveProfile').disabled=false;}
 });
@@ -226,6 +227,9 @@ async function loadSession() {
     if(result.member){
       byId('memberName').textContent=result.member.displayName+'，你好';byId('memberNumber').textContent=result.member.memberCode;byId('bindingStatus').textContent=result.member.storeLinked?'門市紀錄已連結':'到店結帳時可出示此編號';byId('copyStatus').textContent='';
       currentProfile=result.member.profile;for(const key of ['name','phone','email','recipientName','recipientPhone','shippingMethod','deliveryDetail'])profileForm.elements[key].value=currentProfile[key]||'';
+      byId('reviewOrderProfile').hidden=!currentProfile.needsConfirmation;
+      byId('saveProfile').textContent=currentProfile.needsConfirmation?'確認並儲存':'儲存個人資料';
+      if(currentProfile.needsConfirmation)history.replaceState(null,'','#profile');
       profileEditor.load(currentProfile,true);deliveryLabel();byId('memberPanel').hidden=false;byId('message').textContent='';showTab();
     }
     else{

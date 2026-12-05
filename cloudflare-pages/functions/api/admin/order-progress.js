@@ -6,7 +6,16 @@ export async function onRequestPost({request,env}){
   if(!await bindingAdmin(request,env))return json({error:'未授權的訂單進度連線。'},401);
   try{
     const raw=await request.text();if(raw.length>300000)return json({error:'同步資料過大。'},413);
-    let input,rows;try{input=JSON.parse(raw);if(!Array.isArray(input.orders)||input.orders.length>100)throw Error();rows=input.orders.map(normalizeProgress);}catch{return json({error:'訂單進度格式不正確。'},400);}
+    let input,rows;try{input=JSON.parse(raw);
+      if(Array.isArray(input.readOrderIds)){
+        if(input.readOrderIds.length>1000 || input.readOrderIds.some(id=>typeof id!=='string'||id.length>120))return json({error:'訂單編號格式錯誤'},400);
+        await ensureProgress(env.DB);
+        const rows=await env.DB.prepare(`SELECT p.external_order_id AS externalOrderId,p.amount_paid AS amountPaid,p.paid_at AS paidAt,
+          p.is_shipped AS isShipped,p.shipped_at AS shippedAt FROM member_order_progress p JOIN web_progress_owner a ON a.order_id=p.external_order_id
+          WHERE p.source='online' AND p.external_order_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(input.readOrderIds)).all();
+        return json({ok:true,confirmedProgress:rows.results});
+      }
+      if(!Array.isArray(input.orders)||input.orders.length>100)throw Error();rows=input.orders.map(normalizeProgress);}catch{return json({error:'訂單進度格式不正確。'},400);}
     await ensureProgress(env.DB);if(rows.length)await applyProgress(env.DB,rows);
     const notifications=await sendShipmentNotifications(env.DB,env,5);
     const pending=await env.DB.prepare("SELECT COUNT(*) n FROM member_shipment_notifications WHERE state='pending'").first();
