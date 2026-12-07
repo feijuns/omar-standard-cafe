@@ -897,6 +897,19 @@ button:disabled { cursor: wait; opacity: .55; }
 #beanManager .bean-state[data-listed="false"] { color: #756452; }
 #beanManager #productStatus { margin: 10px 0; }
 #beanManager #productStatus[data-error="true"] { color: #9b322b; }
+.bean-row-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+#beanEditDialog { width:min(94vw,690px); max-height:88dvh; padding:0; border:1px solid #ddd8d1; border-radius:14px; color:#303a44; }
+#beanEditDialog::backdrop { background:#303a4470; }
+#beanEditForm { display:grid; gap:16px; padding:clamp(16px,4vw,28px); }
+#beanEditForm h2 { margin:0; }
+#beanEditFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+#beanEditForm label { display:grid; gap:6px; min-width:0; }
+#beanEditForm textarea { min-height:64px; resize:vertical; }
+#beanEditForm :is(input,textarea) { width:100%; padding:9px; border:1px solid #ddd8d1; border-radius:6px; font:inherit; }
+#beanEditForm .bean-photo { display:flex; align-items:center; gap:14px; }
+#beanEditPreview { width:72px; height:108px; object-fit:contain; background:#f7f7f5; border-radius:6px; }
+#beanEditForm footer { display:flex; justify-content:flex-end; gap:8px; }
+@media(max-width:520px){ #beanEditFields{grid-template-columns:1fr} .bean-row-actions button{padding-inline:8px!important} }
 </style>
 </head>
 <body>
@@ -956,6 +969,18 @@ button:disabled { cursor: wait; opacity: .55; }
     </section>
   </main>
 
+  <dialog id="beanEditDialog" aria-labelledby="beanEditTitle">
+    <form id="beanEditForm">
+      <h2 id="beanEditTitle">編輯豆款</h2>
+      <div class="bean-photo">
+        <img id="beanEditPreview" alt="商品圖預覽">
+        <label>更換商品圖<input id="beanEditFile" type="file" accept="image/jpeg,image/png,image/webp"><small>支援 JPG、PNG、WebP，上傳前會自動縮圖。</small></label>
+      </div>
+      <div id="beanEditFields"></div>
+      <p role="status" id="beanEditStatus"></p>
+      <footer class="nav"><button type="button" id="beanEditCancel">取消</button><button type="submit" class="primary-button">儲存並更新官網</button></footer>
+    </form>
+  </dialog>
   <div class="toast" id="toast"></div>
   <dialog id="orderActionDialog" aria-labelledby="orderActionTitle">
     <form id="orderActionForm">
@@ -1022,6 +1047,115 @@ const beanFilter = document.getElementById("beanFilter");
 const beanRefresh = document.getElementById("beanRefresh");
 const beanStatus = document.getElementById("productStatus");
 let beanChangesPending = 0;
+const beanEditDialog = document.getElementById("beanEditDialog");
+const beanEditForm = document.getElementById("beanEditForm");
+const beanEditFields = document.getElementById("beanEditFields");
+const beanEditFile = document.getElementById("beanEditFile");
+const beanEditPreview = document.getElementById("beanEditPreview");
+const beanEditStatus = document.getElementById("beanEditStatus");
+const beanFields = [
+  ["name","中文品名",80], ["englishName","英文品名",100],
+  ["halfPoundPrice","半磅售價（元）"], ["dripPrice","濾掛單包售價（元）"],
+  ["tastingNotes","風味描述",250], ["recommendation","推薦文字",400],
+  ["infoZh","產地、處理法與焙度",500], ["infoEn","英文商品資訊",500],
+];
+let editingProduct;
+let preparedImage = null;
+let imagePending = false;
+let editSaving = false;
+
+function openBeanEdit(product) {
+  editingProduct = product;
+  preparedImage = null;
+  imagePending = false;
+  beanEditForm.reset();
+  beanEditStatus.textContent = "";
+  beanEditFields.replaceChildren();
+  beanEditPreview.src = product.image;
+  document.getElementById("beanEditTitle").textContent = "編輯 " + product.name;
+  for (const [key, caption, limit] of beanFields) {
+    const label = document.createElement("label");
+    label.textContent = caption;
+    const field = document.createElement(limit >= 250 ? "textarea" : "input");
+    field.name = key;
+    field.value = product[key] ?? "";
+    if (limit) field.maxLength = limit;
+    else {
+      field.type = "number";
+      field.min = 1;
+      field.max = 99999;
+      field.required = true;
+    }
+    if (key === "name") field.required = true;
+    label.append(field);
+    beanEditFields.append(label);
+  }
+  beanEditDialog.showModal();
+}
+
+beanEditFile.addEventListener("change", async () => {
+  const file = beanEditFile.files[0];
+  if (!file) return;
+  preparedImage = null;
+  beanEditPreview.src = editingProduct.image;
+  imagePending = true;
+  beanEditFile.disabled = true;
+  beanEditStatus.textContent = "正在準備圖片…";
+  try {
+    if (file.size > 15 * 1024 * 1024) throw new Error("請選擇 15 MB 以內的圖片");
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 850 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const preview = canvas.toDataURL("image/webp", 0.8);
+    if (!preview.startsWith("data:image/webp;base64,") || preview.length > 400000) throw new Error("圖片無法轉檔或壓縮，請換一張較小的圖");
+    preparedImage = preview.split(",")[1];
+    beanEditPreview.src = preview;
+    beanEditStatus.textContent = "圖片已備妥，儲存後發布。";
+  } catch (error) {
+    beanEditStatus.textContent = error.message;
+    beanEditFile.value = "";
+  } finally {
+    imagePending = false;
+    beanEditFile.disabled = false;
+  }
+});
+
+document.getElementById("beanEditCancel").addEventListener("click", () => {
+  if (!editSaving && !imagePending) beanEditDialog.close();
+});
+beanEditDialog.addEventListener("cancel", event => {
+  if (editSaving || imagePending) event.preventDefault();
+});
+beanEditForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (editSaving || imagePending) return;
+  const values = Object.fromEntries(new FormData(beanEditForm));
+  for (const key of ["halfPoundPrice","dripPrice"]) values[key] = Number(values[key]);
+  editSaving = true;
+  const submit = beanEditForm.querySelector('[type="submit"]');
+  submit.disabled = beanEditFile.disabled = true;
+  beanEditStatus.textContent = "儲存中…";
+  try {
+    const response = await fetch("/api/admin/products", {
+      method: "PATCH", headers: { ...authHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ ...values, id: editingProduct.id, image: preparedImage }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "儲存失敗");
+    beanEditDialog.close();
+    await loadProductAvailability();
+    showBeanStatus(values.name + "的商品資料已更新。");
+  } catch (error) {
+    beanEditStatus.textContent = error.message;
+  } finally {
+    editSaving = false;
+    submit.disabled = beanEditFile.disabled = false;
+  }
+});
 
 function showBeanStatus(message, failed = false) {
   beanStatus.textContent = message;
@@ -1052,9 +1186,10 @@ async function loadProductAvailability() {
   try {
     const response = await fetch("/api/products", { cache: "no-store" });
     if (!response.ok) throw new Error("無法讀取商品狀態，請點「更新清單」重試。");
-    const { hidden } = await response.json();
+    const { hidden, edits = {} } = await response.json();
     const hiddenIds = new Set(hidden);
-    for (const product of catalogProducts) {
+    for (const original of catalogProducts) {
+      const product = { ...original, ...edits[original.id] };
       const row = document.createElement("li");
       row.dataset.search = (product.name + " " + (product.englishName || "")).toLocaleLowerCase();
       const name = document.createElement("div");
@@ -1072,7 +1207,15 @@ async function loadProductAvailability() {
       name.append(image, label);
       const button = document.createElement("button");
       button.type = "button";
-      row.append(name, button);
+      const actions = document.createElement("div");
+      actions.className = "bean-row-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "編輯";
+      edit.setAttribute("aria-label", "編輯 " + product.name);
+      edit.addEventListener("click", () => openBeanEdit(product));
+      actions.append(edit, button);
+      row.append(name, actions);
       function render(listed) {
         row.dataset.listed = state.dataset.listed = button.dataset.listed = String(listed);
         state.textContent = listed ? "販售中" : "已下架";

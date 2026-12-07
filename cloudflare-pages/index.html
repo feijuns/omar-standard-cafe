@@ -2759,16 +2759,22 @@ renderFilters();
 renderProducts();
 fetch("/api/products", { cache: "no-store" }).then(async response => {
   if (!response.ok) return;
-  const { hidden } = await response.json();
+  const { hidden, edits = {} } = await response.json();
   const hiddenIds = new Set(hidden);
-  const available = catalogProducts.filter(product => !hiddenIds.has(product.id)).concat(assortedProducts);
+  const available = catalogProducts.filter(product => !hiddenIds.has(product.id))
+    .map(product => ({ ...product, ...edits[product.id] })).concat(assortedProducts);
   allProducts.splice(0, allProducts.length, ...available);
   const remaining = cart.filter(item => !hiddenIds.has(item.productId));
   if (remaining.length !== cart.length) {
-    cart = remaining;
-    saveCart();
     showToast("已移除購物車中的下架商品");
   }
+  cart = remaining.map(item => {
+    if (!edits[item.productId]) return item;
+    const product = available.find(candidate => candidate.id === item.productId);
+    const variant = product && variantList(product).find(candidate => candidate.label === item.variant);
+    return variant ? { ...item, name: product.name, price: variant.price } : item;
+  });
+  saveCart();
   renderProducts();
   renderCart();
 }).catch(() => {});
