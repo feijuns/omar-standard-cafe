@@ -910,6 +910,12 @@ button:disabled { cursor: wait; opacity: .55; }
 #beanEditPreview { width:72px; height:108px; object-fit:contain; background:#f7f7f5; border-radius:6px; }
 #beanEditForm footer { display:flex; justify-content:flex-end; gap:8px; }
 @media(max-width:520px){ #beanEditFields{grid-template-columns:1fr} .bean-row-actions button{padding-inline:8px!important} }
+.admin-sections { display:flex; gap:8px; margin:0 0 20px; }
+.admin-sections a { display:grid; place-items:center; min-height:44px; padding:8px 16px; border:1px solid #ddd8d1; border-radius:6px; color:#303a44; background:#fff; text-decoration:none; }
+.admin-sections a[aria-current="page"] { color:white; background:#303a44; border-color:#303a44; }
+.admin [hidden] { display:none !important; }
+.admin #beanManager { margin-top:0; }
+@media(max-width:520px){ .admin-sections a{flex:1; padding-inline:8px} }
 </style>
 </head>
 <body>
@@ -919,12 +925,16 @@ button:disabled { cursor: wait; opacity: .55; }
       <img src="./assets/logo-main-transparent.png" alt="Omar Standard Cafe" />
     </a>
     <nav class="nav" aria-label="後台導覽">
-      <a href="#beanManager">豆款管理</a>
       <a href="./index.html">前台</a>
     </nav>
   </header>
 
   <main class="admin">
+    <nav class="admin-sections" aria-label="管理功能">
+      <a id="ordersTab" href="#orderManager" aria-current="page">訂單管理</a>
+      <a id="beansTab" href="#beanManager">咖啡豆管理</a>
+    </nav>
+    <section id="orderManager" aria-label="訂單管理">
     <div class="section-heading">
       <div>
         <p class="eyebrow">ADMIN</p>
@@ -955,7 +965,8 @@ button:disabled { cursor: wait; opacity: .55; }
         </table>
       </div>
     </div>
-    <section id="beanManager" aria-labelledby="beanHeading">
+    </section>
+    <section id="beanManager" aria-labelledby="beanHeading" hidden>
       <h2 id="beanHeading">咖啡豆上架管理</h2>
       <p id="beanCounts"></p>
       <div class="bean-tools">
@@ -1263,7 +1274,6 @@ async function loadProductAvailability() {
 beanSearch.addEventListener("input", filterBeans);
 beanFilter.addEventListener("change", filterBeans);
 beanRefresh.addEventListener("click", loadProductAvailability);
-loadProductAvailability();
 
 function renderRows() {
   const body = document.getElementById("adminRows");
@@ -1411,7 +1421,22 @@ document.getElementById("orderActionForm").addEventListener("submit", async func
 document.getElementById("notifyPreview").addEventListener("click", function() {
   loadOrders();
 });
-loadOrders();
+function showAdminSection() {
+  const beansSelected = location.hash === "#beanManager";
+  document.getElementById("orderManager").hidden = beansSelected;
+  document.getElementById("beanManager").hidden = !beansSelected;
+  const selected = document.getElementById(beansSelected ? "beansTab" : "ordersTab");
+  const other = document.getElementById(beansSelected ? "ordersTab" : "beansTab");
+  selected.setAttribute("aria-current", "page");
+  other.removeAttribute("aria-current");
+  if (beansSelected) {
+    if (!beanRefresh.disabled && beanChangesPending === 0) loadProductAvailability();
+  } else {
+    loadOrders();
+  }
+}
+window.addEventListener("hashchange", showAdminSection);
+showAdminSection();
 </script>
 </body>
 </html>
