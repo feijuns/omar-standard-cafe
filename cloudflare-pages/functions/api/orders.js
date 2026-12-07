@@ -270,6 +270,10 @@ export async function onRequestPost(context) {
     const submission = {keyHash:await hash(key),payloadHash:await hash(JSON.stringify(orderContent))};
     const previous = await repeatedSubmission(context.env,submission,member);
     if (previous) return previous;
+    const hidden = await hiddenBeans(context.env.DB);
+    if (order.items.some(item => hidden.has(item.productId))) {
+      return json({ error: '購物車有已下架商品，請重新整理後再送出。' }, { status: 409 });
+    }
     order.deliveryDetail=globalThis.OmarAddress.formatted(order.shippingMethod,order.deliveryDetail);
     try { await saveOrder(context.env,order,member,submission); }
     catch (error) {
@@ -299,3 +303,4 @@ export async function onRequestPost(context) {
 export async function onRequestOptions() {
   return json({ ok: true });
 }
+import { hiddenBeans } from '../../lib/product-availability.js';

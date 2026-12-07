@@ -32,7 +32,7 @@ function secureEqual(left, right) {
   return mismatch === 0;
 }
 
-async function isAdmin(request, env) {
+export async function isAdmin(request, env) {
   const allowedEmail = String(env.ADMIN_EMAIL || ADMIN_EMAIL).toLowerCase();
   const accessEmail = String(request.headers.get("cf-access-authenticated-user-email") || "").toLowerCase();
   if (accessEmail && accessEmail === allowedEmail) return true;

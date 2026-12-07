@@ -1865,7 +1865,9 @@ const assortedProducts = [
     ],
   },
 ];
+const defaultHiddenBeans = new Set(["bean-01", "bean-07"]);
 const allProducts = catalogProducts.concat(assortedProducts);
+allProducts.splice(0, allProducts.length, ...allProducts.filter(product => !defaultHiddenBeans.has(product.id)));
 let activeCategory = "全部";
 const CART_STORAGE_KEY = "omar-standard-cart-v1";
 let cart = loadCart();
@@ -2755,6 +2757,21 @@ byId("submitPreview").addEventListener("click", function() {
 
 renderFilters();
 renderProducts();
+fetch("/api/products", { cache: "no-store" }).then(async response => {
+  if (!response.ok) return;
+  const { hidden } = await response.json();
+  const hiddenIds = new Set(hidden);
+  const available = catalogProducts.filter(product => !hiddenIds.has(product.id)).concat(assortedProducts);
+  allProducts.splice(0, allProducts.length, ...available);
+  const remaining = cart.filter(item => !hiddenIds.has(item.productId));
+  if (remaining.length !== cart.length) {
+    cart = remaining;
+    saveCart();
+    showToast("已移除購物車中的下架商品");
+  }
+  renderProducts();
+  renderCart();
+}).catch(() => {});
 const requestedCoffee = new URLSearchParams(location.search).get('coffee');
 const coffeeCard = document.getElementById('coffee-' + requestedCoffee);
 if (coffeeCard) {

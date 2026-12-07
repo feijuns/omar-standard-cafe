@@ -924,6 +924,14 @@ button:disabled { cursor: wait; opacity: .55; }
         </table>
       </div>
     </div>
+    <details style="margin-top:24px">
+      <summary>咖啡豆上架管理</summary>
+      <p id="productStatus" role="status"></p>
+      <table style="width:100%">
+        <thead><tr><th>商品</th><th>狀態</th><th>操作</th></tr></thead>
+        <tbody id="productAvailability"></tbody>
+      </table>
+    </details>
   </main>
 
   <div class="toast" id="toast"></div>
@@ -940,6 +948,7 @@ button:disabled { cursor: wait; opacity: .55; }
     </form>
   </dialog>
 
+<script src="/assets/coffee-catalog.js"></script>
 <script>
 const headers = ["訂單編號","訂單時間","訂購人姓名","訂購人電話","訂購人 Email","收件人姓名","收件人電話","商品名稱","規格","數量","單價","金額","售出金額","配送方式","配送資料","付款方式","備註","商品小計","運費","訂單總計","發票號碼","發票金額","收款日期","是否已出貨"];
 let orderRows = [];
@@ -984,6 +993,58 @@ function authHeaders() {
   const token = urlToken || localStorage.getItem("omar-standard-admin-token");
   return token ? { "x-admin-token": token } : {};
 }
+
+async function loadProductAvailability() {
+  const body = document.getElementById("productAvailability");
+  const status = document.getElementById("productStatus");
+  status.textContent = "讀取中…";
+  try {
+    const response = await fetch("/api/products", { cache: "no-store" });
+    if (!response.ok) throw new Error("無法讀取商品狀態");
+    const { hidden } = await response.json();
+    body.replaceChildren();
+    for (const product of catalogProducts) {
+      let listed = !hidden.includes(product.id);
+      const row = body.insertRow();
+      row.insertCell().textContent = product.name;
+      const state = row.insertCell();
+      const button = document.createElement("button");
+      button.type = "button";
+      row.insertCell().append(button);
+      function render() {
+        state.textContent = listed ? "販售中" : "已下架";
+        button.textContent = listed ? "下架" : "上架";
+        button.setAttribute("aria-label", button.textContent + " " + product.name);
+      }
+      render();
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const response = await fetch("/api/admin/products", {
+            method: "PUT",
+            headers: { ...authHeaders(), "content-type": "application/json" },
+            body: JSON.stringify({ id: product.id, listed: !listed }),
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error);
+          listed = result.listed;
+          render();
+          status.textContent = product.name + "已" + (listed ? "上架" : "下架");
+        } catch (error) {
+          status.textContent = error.message || "儲存失敗";
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+    status.textContent = "";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+document.getElementById("productAvailability").closest("details").addEventListener("toggle", event => {
+  if (event.currentTarget.open) loadProductAvailability();
+});
 
 function renderRows() {
   const body = document.getElementById("adminRows");
