@@ -1,4 +1,4 @@
-const initiallyHidden = ['bean-01', 'bean-07'];
+const initiallyHidden = ['bean-01', 'bean-07', 'bean-11'];
 
 export function isBeanId(id) {
   return typeof id === 'string' && /^bean-(0[1-9]|1[0-9]|2[0-4])$/.test(id);
