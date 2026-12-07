@@ -880,7 +880,24 @@ dialog label { display: grid; gap: 8px; font-size: 14px; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: end; margin-top: 20px; }
 button:disabled { cursor: wait; opacity: .55; }
 .table-wrap table{min-width:0;width:100%;table-layout:fixed}.table-wrap th:first-child{width:44%}.table-wrap td,.table-wrap th{white-space:normal;overflow-wrap:anywhere}.table-wrap summary{cursor:pointer;min-height:44px;padding:10px 0}.table-wrap dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}.table-wrap dd{margin:0}.table-wrap li{margin:6px 0}@media(max-width:700px){.table-wrap thead{display:none}.table-wrap tr{display:flex;flex-wrap:wrap;align-items:center;padding:10px;border-bottom:1px solid var(--line)}.table-wrap td{border:0;padding:5px}.table-wrap td:first-child{width:100%}.table-wrap td:last-child{margin-left:auto}}
-.progress-form{display:grid;gap:.65rem;max-width:20rem;padding:.8rem 0}.progress-form label{display:block}.progress-form .shipped-toggle{display:flex;align-items:center;gap:.6rem;min-height:44px;cursor:pointer}.progress-form .shipped-toggle input{width:1.2rem;height:1.2rem;min-height:0;margin:0;accent-color:var(--ink,#303940)}.progress-form button{padding:.6rem;background:#303940;color:white;border:0;border-radius:5px}.progress-form input:not([type=checkbox]){display:block;width:100%}</style>
+.progress-form{display:grid;gap:.65rem;max-width:20rem;padding:.8rem 0}.progress-form label{display:block}.progress-form .shipped-toggle{display:flex;align-items:center;gap:.6rem;min-height:44px;cursor:pointer}.progress-form .shipped-toggle input{width:1.2rem;height:1.2rem;min-height:0;margin:0;accent-color:var(--ink,#303940)}.progress-form button{padding:.6rem;background:#303940;color:white;border:0;border-radius:5px}.progress-form input:not([type=checkbox]){display:block;width:100%}
+#beanManager { margin: 24px 0; scroll-margin-top: 90px; padding: clamp(16px, 3vw, 28px); border: 1px solid #ddd8d1; border-radius: 12px; background: white; }
+#beanManager h2 { margin: 0 0 4px; color: #303a44; }
+#beanManager .bean-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 18px 0 8px; }
+#beanManager .bean-tools label { display: grid; gap: 6px; flex: 1 1 170px; min-width: 0; }
+#beanManager :is(input,select,button) { min-height: 44px; padding: 8px 12px; border: 1px solid #ddd8d1; border-radius: 6px; background: white; color: #303a44; font: inherit; }
+#beanManager button[data-listed="false"] { background: #303a44; color: white; border-color: #303a44; }
+#beanManager button:disabled { opacity: .58; }
+#beanManager ul { list-style: none; margin: 0; padding: 0; }
+#beanManager li { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #e9e5df; }
+#beanManager li[hidden] { display: none; }
+#beanManager .bean-name { display: flex; min-width: 0; align-items: center; gap: 10px; }
+#beanManager .bean-name img { width: 34px; height: 48px; border-radius: 4px; object-fit: cover; flex: none; }
+#beanManager .bean-state { display: block; color: #526359; font-size: 13px; margin-top: 3px; }
+#beanManager .bean-state[data-listed="false"] { color: #756452; }
+#beanManager #productStatus { margin: 10px 0; }
+#beanManager #productStatus[data-error="true"] { color: #9b322b; }
+</style>
 </head>
 <body>
 
@@ -889,6 +906,7 @@ button:disabled { cursor: wait; opacity: .55; }
       <img src="./assets/logo-main-transparent.png" alt="Omar Standard Cafe" />
     </a>
     <nav class="nav" aria-label="後台導覽">
+      <a href="#beanManager">豆款管理</a>
       <a href="./index.html">前台</a>
     </nav>
   </header>
@@ -924,14 +942,18 @@ button:disabled { cursor: wait; opacity: .55; }
         </table>
       </div>
     </div>
-    <details style="margin-top:24px">
-      <summary>咖啡豆上架管理</summary>
+    <section id="beanManager" aria-labelledby="beanHeading">
+      <h2 id="beanHeading">咖啡豆上架管理</h2>
+      <p id="beanCounts"></p>
+      <div class="bean-tools">
+        <label>搜尋豆款<input id="beanSearch" type="search" placeholder="輸入中文或英文品名"></label>
+        <label>販售狀態<select id="beanFilter"><option value="all">全部</option><option value="true">販售中</option><option value="false">已下架</option></select></label>
+        <button id="beanRefresh" type="button">更新清單</button>
+      </div>
       <p id="productStatus" role="status"></p>
-      <table style="width:100%">
-        <thead><tr><th>商品</th><th>狀態</th><th>操作</th></tr></thead>
-        <tbody id="productAvailability"></tbody>
-      </table>
-    </details>
+      <ul id="productAvailability"></ul>
+      <p id="beanEmpty" hidden>沒有符合條件的豆款。</p>
+    </section>
   </main>
 
   <div class="toast" id="toast"></div>
@@ -994,57 +1016,111 @@ function authHeaders() {
   return token ? { "x-admin-token": token } : {};
 }
 
+const beanList = document.getElementById("productAvailability");
+const beanSearch = document.getElementById("beanSearch");
+const beanFilter = document.getElementById("beanFilter");
+const beanRefresh = document.getElementById("beanRefresh");
+const beanStatus = document.getElementById("productStatus");
+let beanChangesPending = 0;
+
+function showBeanStatus(message, failed = false) {
+  beanStatus.textContent = message;
+  beanStatus.dataset.error = String(failed);
+}
+
+function filterBeans() {
+  const query = beanSearch.value.trim().toLocaleLowerCase();
+  const rows = Array.from(beanList.children);
+  let listed = 0;
+  let visible = 0;
+  for (const row of rows) {
+    if (row.dataset.listed === "true") listed++;
+    row.hidden = !row.dataset.search.includes(query) ||
+      (beanFilter.value !== "all" && beanFilter.value !== row.dataset.listed);
+    if (!row.hidden) visible++;
+  }
+  document.getElementById("beanCounts").textContent = rows.length ?
+    `販售中 ${listed} 款 · 已下架 ${rows.length - listed} 款` : "";
+  document.getElementById("beanEmpty").hidden = !rows.length || visible > 0;
+}
+
 async function loadProductAvailability() {
-  const body = document.getElementById("productAvailability");
-  const status = document.getElementById("productStatus");
-  status.textContent = "讀取中…";
+  beanRefresh.disabled = true;
+  beanList.replaceChildren();
+  filterBeans();
+  showBeanStatus("讀取商品狀態中…");
   try {
     const response = await fetch("/api/products", { cache: "no-store" });
-    if (!response.ok) throw new Error("無法讀取商品狀態");
+    if (!response.ok) throw new Error("無法讀取商品狀態，請點「更新清單」重試。");
     const { hidden } = await response.json();
-    body.replaceChildren();
+    const hiddenIds = new Set(hidden);
     for (const product of catalogProducts) {
-      let listed = !hidden.includes(product.id);
-      const row = body.insertRow();
-      row.insertCell().textContent = product.name;
-      const state = row.insertCell();
+      const row = document.createElement("li");
+      row.dataset.search = (product.name + " " + (product.englishName || "")).toLocaleLowerCase();
+      const name = document.createElement("div");
+      name.className = "bean-name";
+      const image = document.createElement("img");
+      image.src = product.image;
+      image.alt = "";
+      image.loading = "lazy";
+      const label = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = product.name;
+      const state = document.createElement("span");
+      state.className = "bean-state";
+      label.append(title, state);
+      name.append(image, label);
       const button = document.createElement("button");
       button.type = "button";
-      row.insertCell().append(button);
-      function render() {
+      row.append(name, button);
+      function render(listed) {
+        row.dataset.listed = state.dataset.listed = button.dataset.listed = String(listed);
         state.textContent = listed ? "販售中" : "已下架";
         button.textContent = listed ? "下架" : "上架";
         button.setAttribute("aria-label", button.textContent + " " + product.name);
       }
-      render();
+      render(!hiddenIds.has(product.id));
       button.addEventListener("click", async () => {
+        const listed = row.dataset.listed !== "true";
+        if (!listed && !window.confirm(`下架「${product.name}」？商品會從官網豆單移除。`)) return;
         button.disabled = true;
+        beanChangesPending++;
+        beanRefresh.disabled = true;
+        button.textContent = "儲存中…";
         try {
           const response = await fetch("/api/admin/products", {
             method: "PUT",
             headers: { ...authHeaders(), "content-type": "application/json" },
-            body: JSON.stringify({ id: product.id, listed: !listed }),
+            body: JSON.stringify({ id: product.id, listed }),
           });
           const result = await response.json();
           if (!response.ok) throw new Error(result.error);
-          listed = result.listed;
-          render();
-          status.textContent = product.name + "已" + (listed ? "上架" : "下架");
+          render(result.listed);
+          filterBeans();
+          if (row.hidden) beanFilter.focus();
+          showBeanStatus(`${product.name}已${result.listed ? "上架" : "下架"}。`);
         } catch (error) {
-          status.textContent = error.message || "儲存失敗";
+          render(row.dataset.listed === "true");
+          showBeanStatus(error.message || "儲存失敗，請重試。", true);
         } finally {
           button.disabled = false;
+          beanRefresh.disabled = --beanChangesPending > 0;
         }
       });
+      beanList.append(row);
     }
-    status.textContent = "";
+    filterBeans();
+    showBeanStatus("");
   } catch (error) {
-    status.textContent = error.message;
+    showBeanStatus(error.message, true);
+  } finally {
+    beanRefresh.disabled = false;
   }
 }
-document.getElementById("productAvailability").closest("details").addEventListener("toggle", event => {
-  if (event.currentTarget.open) loadProductAvailability();
-});
+beanSearch.addEventListener("input", filterBeans);
+beanFilter.addEventListener("change", filterBeans);
+beanRefresh.addEventListener("click", loadProductAvailability);
+loadProductAvailability();
 
 function renderRows() {
   const body = document.getElementById("adminRows");
