@@ -1,0 +1,57 @@
+name: Inspect live POS catalog integration points
+on:
+  push:
+    branches: [ops/cloudflare-release-preflight-20261208]
+    paths: ['.github/workflows/omar-pos-source-inspection.yml']
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Inspect deployed public script and relevant database schema only
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          const token=process.env.CF_TOKEN,account=process.env.CF_ACCOUNT;
+          if(!token||!account)throw Error('Cloudflare connection unavailable');
+          const pos='https://omar-standard-pos.pages.dev';
+          const r=await fetch(pos+'/app.js',{redirect:'error',signal:AbortSignal.timeout(20000)});
+          if(!r.ok)throw Error('Public POS script unavailable');
+          const source=await r.text();
+          console.log('Public POS app.js SHA256: '+createHash('sha256').update(source).digest('hex'));
+          console.log('Public POS app.js size: '+source.length);
+          const names=[...source.matchAll(/(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)].map(x=>x[1]);
+          console.log('Catalog/checkout functions:',JSON.stringify([...new Set(names.filter(n=>/product|coffee|bean|catalog|menu|sync|order|cart|checkout|sale|load|refresh/i.test(n)))].slice(0,100)));
+          const routes=[...source.matchAll(/['"`]((?:https:\/\/[a-zA-Z0-9.-]+)?\/api\/[A-Za-z0-9_\/-]+)['"`]/g)].map(x=>x[1]);
+          console.log('Publicly referenced API routes:',JSON.stringify([...new Set(routes)].slice(0,80)));
+          for(const field of ['product_id','productId','external_id','externalId','bean_id','beanId','coffee_id','coffeeId','variant_id','variantId','listed','is_active','isActive','available','websiteProductId','catalogRevision','omar-product-catalog-v1']){
+            const re=new RegExp('\\b'+field+'\\b','g');
+            console.log('Client field '+field+': '+[...source.matchAll(re)].length+' references');
+          }
+          async function api(route,sql){
+            const res=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+route,{method:sql?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(sql?{body:JSON.stringify({sql})}:{}),redirect:'error',signal:AbortSignal.timeout(20000)});
+            const data=await res.json();
+            if(!res.ok||!data.success)throw Error('Required Cloudflare metadata/schema request refused: '+res.status);
+            return data.result;
+          }
+          const project=await api('/pages/projects/omar-standard-pos');
+          const d1=project.deployment_configs?.production?.d1_databases||{};
+          console.log('Production POS D1 binding names:',JSON.stringify(Object.keys(d1)));
+          for(const [binding,config] of Object.entries(d1)){
+            const id=config.id;
+            if(!/^[a-f0-9-]{36}$/i.test(id||''))continue;
+            const query=async sql=>(await api('/d1/database/'+id+'/query',sql))[0]?.results||[];
+            const all=await query("SELECT name FROM sqlite_master WHERE type='table'");
+            const tables=all.map(t=>t.name).filter(n=>/^[a-zA-Z_][\w]*$/.test(n)&&/product|coffee|bean|catalog|menu|item|sale|order|sync|mapping/i.test(n)&&!/secret|token|session|credential/i.test(n));
+            console.log('Relevant POS tables for '+binding+': '+JSON.stringify(tables));
+            for(const table of tables.slice(0,40)){
+              const cols=await query('PRAGMA table_info('+table+')');
+              console.log('POS schema '+table+': '+JSON.stringify(cols.map(c=>({name:c.name,type:c.type,pk:c.pk}))));
+            }
+          }
+          console.log('No row values, credentials, customer data or database identifiers were logged; no D1 writes performed.');
+          NODE
