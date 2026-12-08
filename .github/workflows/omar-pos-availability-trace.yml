@@ -1,0 +1,40 @@
+name: Trace existing POS availability contract
+on:
+  push:
+    branches: [ops/cloudflare-release-preflight-20261208]
+    paths: ['.github/workflows/omar-pos-availability-trace.yml']
+permissions: {}
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read publicly deployed POS catalog logic and product status
+        run: |
+          node --input-type=module <<'NODE'
+          const root='https://omar-standard-pos.pages.dev';
+          const options={redirect:'error',signal:AbortSignal.timeout(20000),headers:{'cache-control':'no-cache'}};
+          const src=await (await fetch(root+'/app.js',options)).text();
+          const lines=src.split('\n');
+          const selected=new Set();
+          for(let i=0;i<lines.length;i++){
+            if(/function (loadBeans|persistBeans|productButtons|refreshBeanAvailability|beanCanSell|normalizeImportedBean|importBeans)\b|\/api\/beans\/availability|beanAvailability|const DEFAULT_BEANS|const DEFAULT_PRODUCTS|websiteProduct|\bis_active\b|\bbeanId\b|refreshBeanAvailability\(/.test(lines[i])){
+              for(let j=Math.max(0,i-3);j<Math.min(lines.length,i+9);j++)selected.add(j);
+            }
+          }
+          console.log('Relevant public source lines:',selected.size);
+          for(const i of [...selected].sort((a,b)=>a-b).slice(0,320)){
+            const s=lines[i];
+            if(/(secret|token|password|authorization|api[_-]?key|sessionStorage)/i.test(s))continue;
+            console.log('SRC '+(i+1)+': '+s.slice(0,900));
+          }
+          const r=await fetch(root+'/api/beans/availability',options);
+          console.log('POS availability endpoint status:',r.status,'type:',r.headers.get('content-type'));
+          const body=await r.json().catch(()=>null);
+          const safeKeys=new Set(['ok','success','beans','items','hidden','available','revision','source','updatedAt','syncedAt','id','beanId','productId','product_id','name','name_zh','listed','is_active','active','available','error','status','data']);
+          const safe=(x,d=0)=>d>4?null:Array.isArray(x)?x.slice(0,50).map(v=>safe(v,d+1)):x&&typeof x==='object'?Object.fromEntries(Object.entries(x).filter(([k])=>safeKeys.has(k)||/^bean-\d+$/.test(k)).map(([k,v])=>[k,safe(v,d+1)])):typeof x==='string'?x.slice(0,120):x;
+          console.log('Availability public response:',JSON.stringify(safe(body)).slice(0,12000));
+          const web=await fetch('https://omar-standard-cafe.pages.dev/api/products',options);
+          const catalog=await web.json();
+          console.log('Website public product identities:',JSON.stringify(catalog.items?.map(p=>({id:p.product_id,name:p.name_zh,listed:p.listed}))));
+          NODE
