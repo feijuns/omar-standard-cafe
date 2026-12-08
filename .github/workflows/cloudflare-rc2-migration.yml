@@ -1,0 +1,113 @@
+name: Cloudflare RC2 backup and additive migration
+on:
+  push:
+    branches: [ops/cloudflare-release-preflight-20261208]
+    paths: ['.github/workflows/cloudflare-rc2-migration.yml']
+permissions:
+  contents: read
+concurrency:
+  group: omar-production-schema-release
+  cancel-in-progress: false
+jobs:
+  backup-and-migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1e3c06479e65b2edff74a7952729caa2e77ff7b1
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Re-run full candidate regression without production credentials
+        run: node --test tests/*.test.mjs
+      - name: Validate production catalog, record recovery point, apply additive schema changes
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import vm from 'node:vm';
+          import path from 'node:path';
+          import './cloudflare-pages/assets/coffee-catalog.js';
+          import {buildCatalog,publicCatalog} from './cloudflare-pages/lib/catalog-core.mjs';
+          const token=process.env.CF_TOKEN,account=process.env.CF_ACCOUNT;
+          const requireOK=(ok,message)=>{if(!ok){console.log('STOP: '+message);process.exit(1);}};
+          requireOK(token&&/^[a-f0-9]{32}$/i.test(account||''),'Cloudflare connection is unavailable.');
+          async function api(route,body) {
+            let response,data;
+            try{
+              response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+route,{
+                method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+                ...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)
+              });
+              data=await response.json();
+            }catch{requireOK(false,'Cloudflare request failed.');}
+            requireOK(response.ok&&data.success,'Cloudflare request refused (HTTP '+response.status+').');
+            return data.result;
+          }
+          const project=await api('/pages/projects/omar-standard-cafe');
+          const src=project.source?.config;
+          requireOK(project.name==='omar-standard-cafe'&&project.subdomain==='omar-standard-cafe.pages.dev'&&project.production_branch==='main'&&project.source?.type==='github'&&src?.owner==='feijuns'&&src?.repo_name==='omar-standard-cafe'&&(src.production_deployments_enabled??src.deployments_enabled),'Production project or Git binding changed.');
+          const deployed=project.canonical_deployment;
+          requireOK(deployed?.environment==='production'&&deployed.latest_stage?.status==='success'&&deployed.deployment_trigger?.metadata?.commit_hash==='90bc106995da3df7b8dbdefd4d7a95cf09e9daea','Live production commit is not the audited base; no migration performed.');
+          const cfg=project.build_config||deployed.build_config||{};
+          const buildDir=path.posix.normalize(path.posix.join(cfg.root_dir||'',cfg.destination_dir||'.')).replace(/^\/+|\/$/g,'');
+          requireOK(buildDir==='cloudflare-pages','Production output directory is not the audited cloudflare-pages tree.');
+          console.log('Live production commit and build directory verified.');
+          const id=project.deployment_configs?.production?.d1_databases?.DB?.id;
+          requireOK(/^[a-f0-9-]{36}$/i.test(id||''),'Production DB binding is invalid.');
+          const dbRoute='/d1/database/'+id;
+          const q=async(sql,params=[])=>{
+            const result=await api(dbRoute+'/query',{sql,params});
+            requireOK(Array.isArray(result)&&result.length>0&&result.every(r=>r.success!==false),'D1 statement failed.');
+            return result[0].results||[];
+          };
+          const tables=new Set((await q("SELECT name FROM sqlite_master WHERE type='table'")).map(x=>x.name));
+          for(const name of ['orders','order_items','deleted_orders','deleted_order_items','product_availability','product_edits'])requireOK(tables.has(name),'Expected production table not found: '+name);
+          const columns=async name=>(await q('PRAGMA table_info('+name+')')).map(x=>x.name);
+          const oldColumns=['id','order_id','product_id','product_name','variant','quantity','unit_price','line_total'];
+          for(const name of ['order_items','deleted_order_items']){
+            const c=await columns(name);
+            requireOK(oldColumns.every(k=>c.includes(k)),'Existing order schema differs: '+name);
+          }
+          const raw=await q("SELECT 'availability' AS kind,product_id AS id,listed,NULL AS details,0 AS has_image FROM product_availability UNION ALL SELECT 'edit',id,NULL,details,image IS NOT NULL FROM product_edits ORDER BY kind,id");
+          let snapshot;
+          try{
+            const availability=raw.filter(r=>r.kind==='availability').map(r=>({product_id:r.id,listed:r.listed}));
+            const edits=raw.filter(r=>r.kind==='edit').map(r=>({id:r.id,details:r.details,has_image:r.has_image}));
+            snapshot=await publicCatalog(buildCatalog(globalThis.OmarCatalogProducts,availability,edits));
+            const html=readFileSync('cloudflare-pages/index.html','utf8');
+            const a=html.indexOf('const coffeeVariants ='),b=html.indexOf('const allProducts =',a);
+            const c=html.indexOf('function variantList(product)'),d=html.indexOf('function productCard(product)',c);
+            if(!(a>=0&&b>a&&c>=0&&d>c))throw Error('Missing browser source sections');
+            const context=vm.createContext({catalogProducts:globalThis.OmarCatalogProducts,payload:snapshot});
+            vm.runInContext(readFileSync('cloudflare-pages/assets/catalog-client.js','utf8'),context);
+            vm.runInContext(html.slice(a,b)+html.slice(c,d)+';globalThis.result=OmarCatalogClient.prepareSnapshot(payload,catalogProducts,assortedProducts,variantList);',context);
+            requireOK(context.result.available.length===snapshot.items.filter(p=>p.listed).length&&snapshot.items.length===26,'Catalog browser/server mismatch.');
+          }catch{requireOK(false,'Actual production catalog failed candidate browser/server validation.');}
+          console.log('Actual production catalog and browser contract validated (all 26 products; no item data logged).');
+          requireOK((await q("SELECT value FROM json_each('[1]')"))[0]?.value===1,'D1 JSON support check failed.');
+          const recoveryTime=new Date().toISOString();
+          const backup=await api(dbRoute+'/time_travel/bookmark');
+          requireOK(typeof backup?.bookmark==='string'&&backup.bookmark.length>0,'Cloudflare Time Travel recovery point unavailable. No schema writes.');
+          console.log('Cloudflare Time Travel recovery bookmark verified; UTC recovery time: '+recoveryTime);
+          console.log('No customer data exported to GitHub. Time Travel is the Cloudflare-native backup mechanism.');
+          const count=async()=>Number((await q('SELECT (SELECT COUNT(*) FROM order_items)+(SELECT COUNT(*) FROM deleted_order_items) AS n'))[0]?.n);
+          const before=await count();
+          requireOK(Number.isSafeInteger(before)&&before>=0,'Could not verify existing order history.');
+          for(const name of ['order_items','deleted_order_items']){
+            const c=await columns(name);
+            if(!c.includes('variant_id')){
+              await q('ALTER TABLE '+name+' ADD COLUMN variant_id TEXT');
+              console.log('Added nullable variant_id to '+name+'.');
+            }else console.log('variant_id already present in '+name+'; no duplicate migration.');
+            const col=(await q('PRAGMA table_info('+name+')')).find(x=>x.name==='variant_id');
+            requireOK(col&&String(col.type).toUpperCase()==='TEXT'&&Number(col.notnull)===0,'New column verification failed.');
+          }
+          requireOK((await count())>=before,'Order item count decreased; stop release and investigate.');
+          console.log('Both order tables verified after migration; combined active/archive order item count did not decrease.');
+          console.log('Migration complete. Existing data, order names and amounts were not rewritten. Production code not changed by this job.');
+          NODE
