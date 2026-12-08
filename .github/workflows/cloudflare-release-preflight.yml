@@ -1,0 +1,55 @@
+name: Cloudflare release connection preflight
+on:
+  push:
+    branches: [ops/cloudflare-release-preflight-20261208]
+permissions: {}
+jobs:
+  verify-connection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify existing production project and schema
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          const token=process.env.CF_TOKEN, account=process.env.CF_ACCOUNT;
+          const stop=message=>{console.log(message);process.exit(1);};
+          if (!token || !account) stop('Cloudflare connection is not configured. No Cloudflare calls made.');
+          if (!/^[a-f0-9]{32}$/i.test(account)) stop('Account identifier format is invalid.');
+          async function api(path,body) {
+            let res,data;
+            try {
+              res=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+path,{
+                method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+                ...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(20000)
+              });
+              data=await res.json();
+            } catch {stop('Cloudflare connection request failed.');}
+            if(!res.ok||!data.success)stop('Required read-only request refused. HTTP '+res.status+'.');
+            return data.result;
+          }
+          const project=await api('/pages/projects/omar-standard-cafe');
+          if(project.name!=='omar-standard-cafe'||project.subdomain!=='omar-standard-cafe.pages.dev')stop('Existing project identity does not match.');
+          console.log('Existing production Pages project verified.');
+          const source=project.source;
+          const matches=source?.type==='github'&&source.config?.owner==='feijuns'&&source.config?.repo_name==='omar-standard-cafe';
+          console.log('Expected GitHub repository binding: '+Boolean(matches));
+          console.log('Production branch is main: '+(project.production_branch==='main'));
+          console.log('Production auto deployment enabled: '+Boolean(matches&&(source.config.production_deployments_enabled??source.config.deployments_enabled)));
+          const id=project.deployment_configs?.production?.d1_databases?.DB?.id;
+          if(!id||!/^[a-f0-9-]{36}$/i.test(id))stop('Production DB binding could not be verified.');
+          const preview=project.deployment_configs?.preview?.d1_databases?.DB?.id;
+          console.log('Preview DB binding exists and differs from production: '+Boolean(preview&&preview!==id));
+          console.log('Existing production DB binding verified.');
+          const result=await api('/d1/database/'+id+'/query',{sql:"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('orders','order_items','deleted_order_items')"});
+          const tables=new Set(result[0]?.results?.map(x=>x.name));
+          if(!tables.has('orders')||!tables.has('order_items'))stop('Expected order tables do not exist.');
+          for(const name of ['order_items','deleted_order_items']){
+            if(!tables.has(name)){console.log(name+': not created');continue;}
+            const c=await api('/d1/database/'+id+'/query',{sql:'PRAGMA table_info('+name+')'});
+            console.log(name+' variant_id present: '+Boolean(c[0]?.results?.some(x=>x.name==='variant_id')));
+          }
+          console.log('Read-only preflight completed. No backups, migrations or deployments executed.');
+          NODE
