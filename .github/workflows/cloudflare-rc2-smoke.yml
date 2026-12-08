@@ -1,0 +1,61 @@
+name: OMAR RC2 production smoke verification
+on:
+  push:
+    branches: [ops/cloudflare-release-preflight-20261208]
+    paths: ['.github/workflows/cloudflare-rc2-smoke.yml']
+permissions: {}
+jobs:
+  verify-production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify deployed commit and read-only public API behavior
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          const token=process.env.CF_TOKEN,account=process.env.CF_ACCOUNT;
+          const check=(ok,message)=>{if(!ok){console.log('STOP: '+message);process.exit(1);}};
+          check(token&&/^[a-f0-9]{32}$/i.test(account||''),'Cloudflare connection unavailable.');
+          const expected='4c798c4dbec048a74447660dae2dbdd53c986df9';
+          const root='https://omar-standard-cafe.pages.dev';
+          async function get(url,headers={}) {
+            return fetch(url,{headers:{'cache-control':'no-cache',...headers},redirect:'error',signal:AbortSignal.timeout(20000)});
+          }
+          let deployed=false;
+          for(let i=0;i<18;i++){
+            try {
+              const r=await get('https://api.cloudflare.com/client/v4/accounts/'+account+'/pages/projects/omar-standard-cafe',{Authorization:'Bearer '+token});
+              const p=await r.json();
+              check(r.ok&&p.success,'Cloudflare project check failed.');
+              const d=p.result.canonical_deployment;
+              if(d?.environment==='production'&&d.latest_stage?.status==='success'&&d.deployment_trigger?.metadata?.commit_hash===expected){deployed=true;break;}
+            }catch{console.log('Cloudflare status request unavailable; retrying.');}
+            await new Promise(r=>setTimeout(r,8000));
+          }
+          check(deployed,'Expected production commit has not become canonical.');
+          console.log('Cloudflare canonical production deployment verified: '+expected);
+          const home=await get(root+'/');
+          const html=await home.text();
+          check(home.ok&&html.includes('/assets/catalog-client.js'),'Production HTML is not the RC2 version.');
+          console.log('Production homepage RC2 script reference verified.');
+          const script=await get(root+'/assets/catalog-client.js');
+          check(script.ok&&(await script.text()).includes('prepareSnapshot'),'Production browser catalog adapter missing.');
+          console.log('Production browser adapter available.');
+          const products=await get(root+'/api/products');
+          check(products.ok,'Production product API unavailable.');
+          const catalog=await products.json();
+          check(catalog.schema==='omar-product-catalog-v1'&&Array.isArray(catalog.items)&&catalog.items.length===26&&/^[a-f0-9]{64}$/.test(catalog.revision||'')&&Array.isArray(catalog.hidden)&&catalog.edits&&typeof catalog.edits==='object','Production catalog contract invalid.');
+          const ids=new Set(catalog.items.map(p=>p.product_id));
+          check(ids.size===26&&catalog.items.every(p=>typeof p.listed==='boolean'&&Array.isArray(p.variants)&&p.variants.length>0&&p.variants.every(v=>typeof v.variant_id==='string'&&Number.isSafeInteger(v.price))),'Production product or variant identities invalid.');
+          check(catalog.items.every(p=>p.listed===!catalog.hidden.includes(p.product_id)),'Legacy and RC2 listing state mismatch.');
+          console.log('Production product API verified: 26 items; unique IDs, variants, legacy and RC2 listing state consistent.');
+          const session=await get(root+'/api/member/session');
+          check(session.ok&&(await session.json()).ok===true,'Public member session endpoint failed.');
+          console.log('Member session API reachable without signing in.');
+          const admin=await get(root+'/api/admin/orders');
+          check(admin.status===401||admin.status===403,'Unauthenticated order administration was not rejected as expected.');
+          console.log('Unauthenticated order administration rejected.');
+          console.log('Read-only smoke checks passed. No customer orders, member records or product data modified.');
+          NODE
