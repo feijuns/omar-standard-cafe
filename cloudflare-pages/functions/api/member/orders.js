@@ -22,7 +22,7 @@ export async function onRequestGet({request,env}) {
       shippingMethod:order.shipping_method,paymentMethod:order.payment_method,
       subtotal:order.subtotal,shippingFee:order.shipping_fee,total:order.total,
       note:order.note || '',
-      items:(items.results || []).filter(item=>item.order_id===order.id).map(item=>({name:item.product_name,variant:item.variant,quantity:item.quantity,unitPrice:item.unit_price,lineTotal:item.line_total})),
+      items:(items.results || []).filter(item=>item.order_id===order.id).map(item=>({...(item.product_id?{productId:item.product_id}:{}),...(item.variant_id?{variantId:item.variant_id}:{}),name:item.product_name,variant:item.variant,quantity:item.quantity,unitPrice:item.unit_price,lineTotal:item.line_total})),
     }));
     await ensureBindings(env.DB);
     await ensureProgress(env.DB);

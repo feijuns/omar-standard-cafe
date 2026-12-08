@@ -81,6 +81,9 @@ export async function onRequestGet(context) {
         orders.shipping_fee,
         orders.total,
         ${archived ? "orders.deleted_at, orders.delete_reason," : ""}
+        order_items.id AS order_item_id,
+        order_items.product_id,
+        order_items.variant_id,
         order_items.product_name,
         order_items.variant,
         order_items.quantity,
@@ -103,6 +106,9 @@ export async function onRequestGet(context) {
       "收件人姓名": rowValue(row.recipient_name || row.customer_name),
       "收件人電話": rowValue(row.recipient_phone || row.customer_phone),
       "商品名稱": rowValue(row.product_name),
+      "商品編號": rowValue(row.product_id),
+      "規格編號": rowValue(row.variant_id),
+      "訂單明細編號": rowValue(row.order_item_id),
       "規格": rowValue(row.variant),
       "數量": rowValue(row.quantity),
       "單價": rowValue(row.unit_price),
@@ -146,7 +152,7 @@ async function ensureArchive(db) {
 }
 
 const orderColumns = "id, created_at, customer_name, customer_title, customer_phone, customer_email, customer_line, recipient_name, recipient_phone, shipping_method, delivery_detail, payment_method, note, subtotal, shipping_fee, total";
-const itemColumns = "id, order_id, product_id, product_name, variant, quantity, unit_price, line_total";
+const itemColumns = "id, order_id, product_id, product_name, variant, quantity, unit_price, line_total, variant_id";
 
 async function changeOrder(context, restore) {
   try {

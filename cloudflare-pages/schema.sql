@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   product_id TEXT,
   product_name TEXT NOT NULL,
   variant TEXT NOT NULL,
+  variant_id TEXT,
   quantity INTEGER NOT NULL,
   unit_price INTEGER NOT NULL,
   line_total INTEGER NOT NULL,

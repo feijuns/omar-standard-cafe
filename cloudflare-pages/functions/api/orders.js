@@ -1,5 +1,7 @@
 import { SESSION_COOKIE, ensureMembers, getMember, hash, readCookie } from '../../lib/members.js';
 import '../../assets/taiwan-address.js';
+import { readCatalog } from '../../lib/product-catalog.js';
+import { validateNewOrder, GUARDED_SUBMISSION_SQL, CatalogConflict, isGuardConflict } from '../../lib/catalog-core.mjs';
 
 function json(data, init = {}) {
   return new Response(JSON.stringify(data), {
@@ -120,11 +122,11 @@ function validateOrder(order) {
   return "";
 }
 
-async function saveOrder(env, order, member, submission) {
+async function saveOrder(env, order, member, submission, guards) {
   if (!env.DB) throw new Error("Cloudflare D1 尚未設定，請確認 DB binding。");
 
   const inserts = [
-    env.DB.prepare('INSERT INTO order_submissions (key_hash,payload_hash,member_id,order_id,created_at) VALUES (?,?,?,?,?)').bind(submission.keyHash,submission.payloadHash,member?.id || '',order.id,order.createdAt),
+    env.DB.prepare(GUARDED_SUBMISSION_SQL).bind(submission.keyHash,JSON.stringify(guards),submission.payloadHash,member?.id || '',order.id,order.createdAt),
     env.DB.prepare(`
       INSERT INTO orders (
         id, created_at, customer_name, customer_title, customer_phone, customer_email, customer_line,
@@ -151,13 +153,14 @@ async function saveOrder(env, order, member, submission) {
     ),
     ...order.items.map((item) => env.DB.prepare(`
       INSERT INTO order_items (
-        order_id, product_id, product_name, variant, quantity, unit_price, line_total
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        order_id, product_id, product_name, variant, variant_id, quantity, unit_price, line_total
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       order.id,
       item.productId,
       item.name,
       item.variant,
+      item.variantId,
       item.quantity,
       item.unitPrice,
       item.lineTotal,
@@ -256,7 +259,8 @@ export async function onRequestPost(context) {
   try {
     const origin = context.request.headers.get('origin');
     if (origin && origin !== new URL(context.request.url).origin) return json({error:'請從本站送出訂單。'},{status:403});
-    const input = await context.request.json();
+    const input = await context.request.json().catch(() => null);
+    if (!Array.isArray(input?.items) || input.items.length > 80 || input.items.some(item => !item || typeof item !== "object" || Array.isArray(item))) return json({error: "Invalid order items"}, {status:400});
     const order = normalizeOrder(input);
     const validation = validateOrder(order);
     if (validation) return json({ error: validation }, { status: 400 });
@@ -270,15 +274,19 @@ export async function onRequestPost(context) {
     const submission = {keyHash:await hash(key),payloadHash:await hash(JSON.stringify(orderContent))};
     const previous = await repeatedSubmission(context.env,submission,member);
     if (previous) return previous;
-    const hidden = await hiddenBeans(context.env.DB);
-    if (order.items.some(item => hidden.has(item.productId))) {
-      return json({ error: '購物車有已下架商品，請重新整理後再送出。' }, { status: 409 });
+    const catalog = await readCatalog(context.env.DB);
+    let guards;
+    try { guards = validateNewOrder(input, order, catalog); }
+    catch (error) {
+      if (error instanceof CatalogConflict) return json({error: '商品已下架、名稱或售價已變更，請重新整理購物車。', code:'CATALOG_CONFLICT'}, {status:409});
+      throw error;
     }
     order.deliveryDetail=globalThis.OmarAddress.formatted(order.shippingMethod,order.deliveryDetail);
-    try { await saveOrder(context.env,order,member,submission); }
+    try { await saveOrder(context.env,order,member,submission,guards); }
     catch (error) {
       const concurrent = await repeatedSubmission(context.env,submission,member);
       if (concurrent) return concurrent;
+      if (isGuardConflict(error)) return json({error: '商品已下架、名稱或售價已變更，請重新整理購物車。', code:"CATALOG_CONFLICT"}, {status:409});
       throw error;
     }
 
@@ -303,4 +311,3 @@ export async function onRequestPost(context) {
 export async function onRequestOptions() {
   return json({ ok: true });
 }
-import { hiddenBeans } from '../../lib/product-availability.js';

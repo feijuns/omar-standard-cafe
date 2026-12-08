@@ -1,5 +1,6 @@
-import { hiddenBeans, isBeanId } from '../../lib/product-availability.js';
+import { isBeanId } from '../../lib/product-availability.js';
 import { ensureProductEdits } from '../../lib/product-edits.js';
+import { catalogResponse } from '../../lib/product-catalog.js';
 
 export async function onRequestGet({ env, request }) {
   try {
@@ -13,11 +14,7 @@ export async function onRequestGet({ env, request }) {
         headers: { ...headers, 'content-type': 'image/webp', 'x-content-type-options': 'nosniff' },
       });
     }
-    const { results } = await env.DB.prepare('SELECT id, details, image IS NOT NULL AS has_image FROM product_edits').all();
-    const edits = Object.fromEntries(results.map(row => [row.id, {
-      ...JSON.parse(row.details), ...(row.has_image ? { image: '/api/products?image=' + row.id } : {}),
-    }]));
-    return Response.json({ hidden: [...await hiddenBeans(env.DB)], edits }, { headers });
+    return Response.json(await catalogResponse(env.DB), { headers });
   } catch {
     return Response.json({ error: '無法讀取上架狀態' }, { status: 503 });
   }
