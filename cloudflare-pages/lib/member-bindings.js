@@ -50,7 +50,8 @@ const amount = v => Math.max(0,Math.round(Number(v)||0));
 export function publicHistoryOrder(raw) {
   const id=text(raw.id,80),createdAt=text(raw.createdAt,40);
   if(!id || !Number.isFinite(Date.parse(createdAt)) || !Array.isArray(raw.items) || !raw.items.length || raw.items.length>200) throw new Error('invalid receipt');
-  const items=raw.items.map(item=>({name:text(item.name),variant:text(item.variant)||'未指定',quantity:Math.max(1,Math.min(9999,Math.round(Number(item.quantity)||1))),unitPrice:amount(item.unitPrice),lineTotal:amount(item.lineTotal)}));
+  const validId=v=>typeof v==='string'&&/^[A-Za-z0-9:_-]{1,120}$/.test(v);
+  const items=raw.items.map(item=>({...(validId(item.productId)?{productId:item.productId}:{}),...(validId(item.variantId)?{variantId:item.variantId}:{}),name:text(item.name),variant:text(item.variant)||'未指定',quantity:Math.max(1,Math.min(9999,Math.round(Number(item.quantity)||1))),unitPrice:amount(item.unitPrice),lineTotal:amount(item.lineTotal)}));
   if(items.some(item=>!item.name))throw new Error('invalid receipt');
   // Explicit allowlist: never copy CRM notes, phone, address, email or tags.
   return {id,createdAt,recipientName:text(raw.recipientName,80),shippingMethod:text(raw.shippingMethod,80),paymentMethod:text(raw.paymentMethod,80),subtotal:amount(raw.subtotal),shippingFee:amount(raw.shippingFee),total:amount(raw.total),note:'',items,source:text(raw.source,20),externalOrderId:text(raw.externalOrderId,120),historical:true};

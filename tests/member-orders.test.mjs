@@ -34,7 +34,7 @@ async function member(db,id) {
   db.sqlite.prepare('INSERT INTO member_sessions VALUES (?,?,?)').run(await hash(token),id,now()+3600);
   return token;
 }
-const payload=()=>({customer:{name:'測試顧客',phone:'0900000000'},recipient:{name:'測試收件人',phone:'0900000000'},shippingMethod:'中華郵政宅配',deliveryDetail:'桃園市楊梅區測試路1號',paymentMethod:'LINE PAY',items:[{productId:'test',name:'測試豆款',variant:'227克',quantity:2,price:560}]});
+const payload=()=>({customer:{name:'測試顧客',phone:'0900000000'},recipient:{name:'測試收件人',phone:'0900000000'},shippingMethod:'中華郵政宅配',deliveryDetail:'桃園市楊梅區測試路1號',paymentMethod:'LINE PAY',items:[{productId:'bean-10',name:'茉莉蜜茶',variant:'咖啡豆 / 227克',quantity:2,price:560}]});
 function orderContext(db,token,key,input=payload()) {
   return context(db,'/api/orders',{method:'POST',headers:{origin,'content-type':'application/json','idempotency-key':key,...(token?{cookie:`${SESSION_COOKIE}=${token}`}:{})},body:JSON.stringify(input)});
 }

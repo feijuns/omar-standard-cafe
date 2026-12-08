@@ -1826,6 +1826,7 @@ th {
 <script src="/assets/delivery-editor.js"></script>
 <script src="/assets/taiwan-address.js"></script>
 <script src="/assets/coffee-catalog.js"></script>
+<script src="/assets/catalog-client.js"></script>
 <script>
 
 const categories = ["全部", "日曬 & 蜜處理", "水洗 & 濕剝法", "獨家配方", "綜合濾掛"];
@@ -1865,9 +1866,9 @@ const assortedProducts = [
     ],
   },
 ];
-const defaultHiddenBeans = new Set(["bean-01", "bean-07"]);
 const allProducts = catalogProducts.concat(assortedProducts);
-allProducts.splice(0, allProducts.length, ...allProducts.filter(product => !defaultHiddenBeans.has(product.id)));
+allProducts.splice(0, allProducts.length);
+let catalogReady = false;
 let activeCategory = "全部";
 const CART_STORAGE_KEY = "omar-standard-cart-v1";
 let cart = loadCart();
@@ -1915,6 +1916,7 @@ function loadCart() {
       return {
         key: String(item.key),
         productId: String(item.productId || ""),
+        variantId: item.variantId ? String(item.variantId) : undefined,
         name: String(item.name),
         variant: String(item.variant),
         price: Math.round(Number(item.price)),
@@ -2027,6 +2029,7 @@ function findVariant(product, variantId) {
 }
 
 function addToCart(productId, variantId, quantity, note) {
+  if (!catalogReady) return false;
   const product = allProducts.find(function(item) { return item.id === productId; });
   if (!product) return false;
   const variant = findVariant(product, variantId);
@@ -2041,6 +2044,7 @@ function addToCart(productId, variantId, quantity, note) {
     cart.push({
       key: key,
       productId: productId,
+      variantId: variantId,
       name: product.name,
       variant: variant.label,
       price: variant.price,
@@ -2628,6 +2632,7 @@ function orderPayload() {
     items: cart.map(function(item) {
       return {
         productId: item.productId,
+        variantId: item.variantId,
         name: item.name,
         variant: item.variant,
         price: item.price,
@@ -2657,11 +2662,18 @@ function validateOrder(payload) {
 let orderSubmitting = false;
 let pendingSubmission = null;
 
+function readPendingSubmission() {
+  try { pendingSubmission = JSON.parse(sessionStorage.getItem('omar-pending-submission') || 'null') || pendingSubmission; } catch {}
+  return pendingSubmission;
+}
 async function submissionKey(payload) {
-  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(payload)));
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(OmarCatalogClient.legacyPayload(payload))));
   const fingerprint = Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
   try { pendingSubmission = JSON.parse(sessionStorage.getItem('omar-pending-submission') || 'null') || pendingSubmission; } catch {}
-  if (!pendingSubmission || pendingSubmission.fingerprint !== fingerprint || !/^[a-f0-9-]{36}$/.test(pendingSubmission.key || '')) pendingSubmission = {fingerprint,key:crypto.randomUUID()};
+  if (!OmarCatalogClient.validPending(readPendingSubmission()) || pendingSubmission.fingerprint !== fingerprint) {
+    if (!catalogReady) throw new Error('無法確認最新商品狀態，請重新整理後再試。');
+    pendingSubmission = {fingerprint,key:crypto.randomUUID()};
+  }
   try { sessionStorage.setItem('omar-pending-submission',JSON.stringify(pendingSubmission)); } catch {}
   return pendingSubmission.key;
 }
@@ -2719,7 +2731,16 @@ async function submitOrder() {
       body: JSON.stringify(payload),
     });
     const result = await response.json().catch(function() { return {}; });
-    if (!response.ok) throw new Error(result.error || "訂單送出失敗，請稍後再試");
+    if (!response.ok) {
+      if (response.status === 409 && result.code === 'CATALOG_CONFLICT') {
+        pendingSubmission = null;
+        try { sessionStorage.removeItem('omar-pending-submission'); } catch {}
+        catalogReady = false;
+        // Refresh only after the current submission has finished; never auto-resubmit.
+        window.setTimeout(() => refreshCatalog(), 0);
+      }
+      throw new Error(result.error || "訂單送出失敗，請稍後再試");
+    }
 
     const receipt = {id:result.orderId,items:payload.items,totals:payload.totals,paymentMethod:payload.paymentMethod,memberOrder:result.memberOrder};
     renderOrderReceipt(receipt);
@@ -2757,34 +2778,64 @@ byId("submitPreview").addEventListener("click", function() {
 
 renderFilters();
 renderProducts();
-fetch("/api/products", { cache: "no-store" }).then(async response => {
-  if (!response.ok) return;
-  const { hidden, edits = {} } = await response.json();
-  const hiddenIds = new Set(hidden);
-  const available = catalogProducts.filter(product => !hiddenIds.has(product.id))
-    .map(product => ({ ...product, ...edits[product.id] })).concat(assortedProducts);
-  allProducts.splice(0, allProducts.length, ...available);
-  const remaining = cart.filter(item => !hiddenIds.has(item.productId));
-  if (remaining.length !== cart.length) {
-    showToast("已移除購物車中的下架商品");
-  }
-  cart = remaining.map(item => {
-    if (!edits[item.productId]) return item;
-    const product = available.find(candidate => candidate.id === item.productId);
-    const variant = product && variantList(product).find(candidate => candidate.label === item.variant);
-    return variant ? { ...item, name: product.name, price: variant.price } : item;
-  });
-  saveCart();
-  renderProducts();
-  renderCart();
-}).catch(() => {});
-const requestedCoffee = new URLSearchParams(location.search).get('coffee');
-const coffeeCard = document.getElementById('coffee-' + requestedCoffee);
-if (coffeeCard) {
-  coffeeCard.focus();
-  coffeeCard.scrollIntoView({block:'center'});
-  openProductSheet(requestedCoffee, 'quick-buy', coffeeCard);
+// One refresh at a time. A failed refresh hides buyable products, but does not
+// erase the last cart or pending submission. The checkout server still validates.
+let catalogRefreshPromise = null;
+let catalogRevision = null;
+let deepLinkPending = true;
+function refreshCatalog() {
+  if (orderSubmitting) return Promise.resolve(false);
+  if (catalogRefreshPromise) return catalogRefreshPromise;
+  catalogReady = false;
+  catalogRefreshPromise = (async () => {
+    const response = await fetch('/api/products', {cache:'no-store'});
+    if (!response.ok) throw new Error('catalog unavailable');
+    const snapshot = OmarCatalogClient.prepareSnapshot(await response.json(), catalogProducts, assortedProducts, variantList);
+    const changedRevision = snapshot.revision !== catalogRevision;
+    const next = OmarCatalogClient.reconcileCart(cart, snapshot.available, variantList);
+    // A lost response may hide an already accepted order. Preserve the old
+    // intent until its idempotent replay or a definitive catalog conflict.
+    if (OmarCatalogClient.validPending(readPendingSubmission()) && (next.changed || next.removed)) {
+      showToast('\u524d\u6b21\u8a02\u55ae\u9001\u51fa\u7d50\u679c\u5f85\u78ba\u8a8d\uff0c\u4fdd\u7559\u539f\u8cfc\u7269\u8eca\u3002');
+    } else {
+      if (next.removed) showToast('\u8cfc\u7269\u8eca\u5df2\u79fb\u9664\u7121\u6548\u6216\u4e0b\u67b6\u5546\u54c1');
+      else if (next.changed) showToast('\u5df2\u66f4\u65b0\u8cfc\u7269\u8eca\u7684\u5546\u54c1\u8207\u552e\u50f9');
+      cart = next.items;
+      saveCart();
+    }
+    if (changedRevision && !byId('productSheetLayer').hidden) closeProductSheet();
+    allProducts.splice(0,allProducts.length,...snapshot.available);
+    catalogRevision = snapshot.revision;
+    catalogReady = true;
+    renderProducts();
+    renderCart();
+    if (deepLinkPending) {
+      deepLinkPending = false;
+      const requestedCoffee = new URLSearchParams(location.search).get('coffee');
+      const coffeeCard = document.getElementById('coffee-' + requestedCoffee);
+      if (coffeeCard) {
+        coffeeCard.focus();
+        coffeeCard.scrollIntoView({block:'center'});
+        openProductSheet(requestedCoffee,'quick-buy',coffeeCard);
+      }
+    }
+    return true;
+  })().catch(() => {
+    catalogReady = false;
+    catalogRevision = null;
+    allProducts.splice(0,allProducts.length);
+    if (!byId('productSheetLayer').hidden) closeProductSheet();
+    renderProducts();
+    const message = '\u7121\u6cd5\u78ba\u8a8d\u6700\u65b0\u5546\u54c1\u72c0\u614b\uff0c\u8acb\u91cd\u65b0\u6574\u7406\u5f8c\u518d\u8a66\u3002';
+    byId('orderStatus').textContent = message;
+    showToast(message);
+    return false;
+  }).finally(() => {catalogRefreshPromise = null;});
+  return catalogRefreshPromise;
 }
+refreshCatalog();
+window.addEventListener('focus', () => {if (!document.hidden) refreshCatalog();});
+document.addEventListener('visibilitychange', () => {if (!document.hidden) refreshCatalog();});
 updateShippingFields();
 renderCart();
 try {
