@@ -46,6 +46,7 @@ test('one-time migration retains old active and archived order snapshots',async(
   const db=new DatabaseSync(':memory:');try{
     const schema=await readFile(new URL('../cloudflare-pages/schema.sql',import.meta.url),'utf8');
     db.exec(schema.replace('  variant_id TEXT,\n',''));
+    db.exec("INSERT INTO orders (id,created_at,customer_name,customer_phone,shipping_method,delivery_detail,payment_method,subtotal,shipping_fee,total) VALUES ('legacy','2026-12-01','Test customer','0912345678','Pickup','Test','Cash',560,0,560)");
     db.exec("INSERT INTO order_items (order_id,product_id,product_name,variant,quantity,unit_price,line_total) VALUES ('legacy','bean-11','Old name','old label',1,560,560)");
     db.exec('CREATE TABLE deleted_order_items AS SELECT * FROM order_items');
     const migration=await readFile(new URL('../migrations/omar-catalog-variant-candidate.sql',import.meta.url),'utf8');
