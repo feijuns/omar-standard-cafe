@@ -1,0 +1,44 @@
+name: Verify POS identity mapping and refresh logic
+on:
+  push:
+    branches: [ops/cloudflare-release-preflight-20261208]
+    paths: ['.github/workflows/omar-pos-identity-audit.yml']
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Compare publicly deployed POS seed with audited website seed and trace consumer
+        run: |
+          node --input-type=module <<'NODE'
+          const opts={redirect:'error',signal:AbortSignal.timeout(20000),headers:{'cache-control':'no-cache'}};
+          const read=async url=>{const r=await fetch(url,opts);if(!r.ok)throw Error('Public read failed: '+r.status);return r.text();};
+          const s=await read('https://omar-standard-pos.pages.dev/app.js');
+          const a=s.indexOf('const DEFAULT_BEANS = '),b=s.indexOf('\n];',a);
+          if(a<0||b<0)throw Error('Seed not found');
+          const beans=JSON.parse(s.slice(a+'const DEFAULT_BEANS = '.length,b+2));
+          const website=JSON.parse(await read('https://omar-standard-cafe.pages.dev/api/products'));
+          const seedSource=await read('https://raw.githubusercontent.com/feijuns/omar-standard-cafe/4c798c4dbec048a74447660dae2dbdd53c986df9/cloudflare-pages/assets/coffee-catalog.js');
+          const seed=JSON.parse(seedSource.slice(seedSource.indexOf('['),seedSource.indexOf('];')+1));
+          const mapping=seed.map(w=>{
+            const hits=beans.filter(p=>p.bean_name_zh===w.name&&p.bean_name_en===w.englishName&&p.price_227g===w.halfPoundPrice&&p.price_drip===w.dripPrice);
+            return {websiteId:w.id,name:w.name,posId:hits.length===1?hits[0].id:null,matches:hits.length};
+          });
+          console.log('Exact seed ID candidates:',JSON.stringify(mapping));
+          console.log('Unmatched POS seed:',JSON.stringify(beans.filter(p=>!mapping.some(m=>m.posId===p.id)).map(p=>({id:p.id,name:p.bean_name_zh}))));
+          const lines=s.split('\n');
+          for(const name of ['loadBeans','persistBeans','refreshBeanAvailability','beanCanSell','productButtons','makeOrderFromCart','saveCurrentOrder','normalizeImportedBean','importBeans']){
+            const start=lines.findIndex(l=>new RegExp('function '+name+'\\s*\\(').test(l));
+            if(start<0)continue;
+            let end=lines.findIndex((l,i)=>i>start&&/^\s*(?:async )?function [A-Za-z_$]/.test(l));
+            if(end<0)end=lines.length;
+            console.log('FUNCTION '+name);
+            for(let i=start;i<Math.min(end,start+65);i++)if(!/(secret|token|password|authorization|api[_-]?key)/i.test(lines[i]))console.log('LINE '+(i+1)+': '+lines[i].slice(0,500));
+          }
+          for(let i=0;i<lines.length;i++)if(/refreshBeanAvailability\(|beanCanSell\(|setInterval\(|visibilitychange|addEventListener\(['"]focus/.test(lines[i]))console.log('CALL '+(i+1)+': '+lines[i].slice(0,300));
+          const availability=JSON.parse(await read('https://omar-standard-pos.pages.dev/api/beans/availability'));
+          const expected=website.items.filter(p=>!p.listed).map(p=>p.name_zh).sort();
+          const current=Array.isArray(availability.hidden)?availability.hidden.slice().sort():null;
+          console.log('Current name-level hidden match: '+(JSON.stringify(expected)===JSON.stringify(current)));
+          NODE
