@@ -1,0 +1,47 @@
+name: OMAR existing Hub and POS preflight
+on:
+  push:
+    branches: [ops/cloudflare-release-preflight-20261208]
+    paths: ['.github/workflows/omar-hub-pos-preflight.yml']
+permissions: {}
+jobs:
+  inspect-existing-projects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify deployment and public catalog connection metadata
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          const token=process.env.CF_TOKEN,account=process.env.CF_ACCOUNT;
+          if(!token||!account)throw Error('Cloudflare connection unavailable');
+          const api='https://api.cloudflare.com/client/v4/accounts/'+account;
+          async function get(url,headers={}) {
+            return fetch(url,{headers,redirect:'manual',signal:AbortSignal.timeout(20000)});
+          }
+          const response=await get(api+'/pages/projects',{Authorization:'Bearer '+token});
+          const result=await response.json();
+          if(!response.ok||!result.success)throw Error('Cloudflare Pages listing failed: '+response.status);
+          console.log('OMAR Pages projects:',JSON.stringify(result.result.filter(p=>/^omar[-_]/i.test(p.name)).map(p=>({name:p.name,subdomain:p.subdomain,source:p.source?.type||'direct upload or unknown'}))));
+          for(const name of ['omar-standard-pos','omar-standard-hub']){
+            const r=await get(api+'/pages/projects/'+name,{Authorization:'Bearer '+token});
+            const data=await r.json();
+            if(!r.ok||!data.success){console.log(name+': project lookup HTTP '+r.status);continue;}
+            const p=data.result,c=p.source?.config,d=p.canonical_deployment;
+            console.log('Existing project:',JSON.stringify({name:p.name,subdomain:p.subdomain,productionBranch:p.production_branch,source:p.source?.type||null,repo:c?.repo_name||null,owner:c?.owner||null,buildRoot:p.build_config?.root_dir||null,outputDir:p.build_config?.destination_dir||null,commit:d?.deployment_trigger?.metadata?.commit_hash||null,deployStatus:d?.latest_stage?.status||null,hasProductionD1:Object.keys(p.deployment_configs?.production?.d1_databases||{}).length>0,hasKv:Object.keys(p.deployment_configs?.production?.kv_namespaces||{}).length>0,hasR2:Object.keys(p.deployment_configs?.production?.r2_buckets||{}).length>0}));
+          }
+          for(const url of ['https://omar-standard-pos.pages.dev/','https://omar-standard-hub.feijun-yingh-2091.chatgpt.site/']){
+            try{
+              const r=await get(url); const body=r.ok?await r.text():'';
+              const links=[...body.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map(x=>x[1]).filter(x=>/^[a-zA-Z0-9_./-]+\.(js|mjs)$/.test(x)).slice(0,40);
+              console.log('Public entry point:',JSON.stringify({url,status:r.status,bytes:body.length,scriptPaths:links,mentionsCatalogApi:body.includes('/api/products'),mentionsProductId:body.includes('productId')||body.includes('product_id'),mentionsRevision:body.includes('omar-product-catalog-v1'),inlineScriptCount:[...body.matchAll(/<script(?:\s[^>]*)?>/gi)].length}));
+            }catch{console.log(url+': public entry unavailable');}
+          }
+          for(const origin of ['https://omar-standard-pos.pages.dev','https://omar-standard-hub.feijun-yingh-2091.chatgpt.site']){
+            const r=await get('https://omar-standard-cafe.pages.dev/api/products',{Origin:origin,'cache-control':'no-cache'});
+            console.log('Public product API for '+origin+': HTTP '+r.status+'; cross-origin allowed '+(r.headers.get('access-control-allow-origin')==='*'||r.headers.get('access-control-allow-origin')===origin));
+          }
+          console.log('Read-only inspection complete. No production data or secrets printed.');
+          NODE
