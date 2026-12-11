@@ -43,5 +43,10 @@ jobs:
             const r=await get('https://omar-standard-cafe.pages.dev/api/products',{Origin:origin,'cache-control':'no-cache'});
             console.log('Public product API for '+origin+': HTTP '+r.status+'; cross-origin allowed '+(r.headers.get('access-control-allow-origin')==='*'||r.headers.get('access-control-allow-origin')===origin));
           }
-          console.log('Read-only inspection complete. No production data or secrets printed.');
+          const site=await get(api+'/pages/projects/omar-standard-cafe',{Authorization:'Bearer '+token});
+          const info=await site.json();
+          if(!site.ok||!info.success)throw Error('Existing cafe project could not be verified: '+site.status);
+          const p=info.result,prod=p.deployment_configs?.production?.d1_databases||{},preview=p.deployment_configs?.preview?.d1_databases||{};
+          console.log('Existing cafe production:',JSON.stringify({name:p.name,subdomain:p.subdomain,productionBranch:p.production_branch,source:p.source?.type||null,repo:p.source?.config?.repo_name||null,commit:p.canonical_deployment?.deployment_trigger?.metadata?.commit_hash||null,status:p.canonical_deployment?.latest_stage?.status||null,productionD1BindingNames:Object.keys(prod),previewD1BindingNames:Object.keys(preview),previewD1Separate:Boolean(preview.DB?.id&&prod.DB?.id&&preview.DB.id!==prod.DB.id)}));
+          console.log('Read-only RC15 release preflight complete. No production data or secrets printed.');
           NODE
