@@ -51,5 +51,31 @@ jobs:
             const c=await api('/d1/database/'+id+'/query',{sql:'PRAGMA table_info('+name+')'});
             console.log(name+' variant_id present: '+Boolean(c[0]?.results?.some(x=>x.name==='variant_id')));
           }
+          // RC15 acceptance gate: evaluate the actual production data shape without exporting rows or counts.
+          const query=async sql=>{
+            if(!/^SELECT\s/i.test(sql))stop('Non-read-only query rejected.');
+            const rows=await api('/d1/database/'+id+'/query',{sql});
+            if(!Array.isArray(rows)||!rows.length||rows.some(r=>r.success===false)||!Array.isArray(rows[0]?.results))stop('Read-only integrity query failed.');
+            return rows[0].results;
+          };
+          const required=['orders','order_items','deleted_orders','deleted_order_items','member_orders','member_order_progress','member_customer_bindings','member_history_orders','member_shipment_notifications','product_availability','product_edits'];
+          const names=new Set((await query("SELECT name FROM sqlite_master WHERE type='table'")).map(r=>r.name));
+          console.log('RC15 required base tables: '+JSON.stringify(required.map(name=>({name,present:names.has(name)}))));
+          if(!required.slice(0,4).every(name=>names.has(name)))stop('Order archive schema unavailable.');
+          const row=(await query("SELECT EXISTS(SELECT 1 FROM orders a JOIN deleted_orders b ON a.id=b.id) AS order_overlap, EXISTS(SELECT 1 FROM order_items a JOIN deleted_order_items b ON a.id=b.id) AS item_overlap"))[0];
+          console.log('RC15 no active/archive identity overlap: '+Boolean(!row.order_overlap&&!row.item_overlap));
+          for(const [orderTable,itemTable] of [['orders','order_items'],['deleted_orders','deleted_order_items']]){
+            const sql=`SELECT
+              (SELECT COUNT(*) FROM ${orderTable})<=1500 AS within_order_limit,
+              (SELECT COUNT(*) FROM ${itemTable})<=20000 AS within_line_limit,
+              NOT EXISTS(SELECT 1 FROM ${orderTable} WHERE typeof(id)!='text' OR substr(id,1,4)!='OSC-' OR length(id)<5 OR length(id)>80 OR substr(id,5) GLOB '*[^A-Za-z0-9-]*') AS ids_compatible,
+              NOT EXISTS(SELECT 1 FROM ${itemTable} i LEFT JOIN ${orderTable} o ON i.order_id=o.id WHERE o.id IS NULL) AS no_orphan_items,
+              NOT EXISTS(SELECT 1 FROM ${orderTable} o LEFT JOIN ${itemTable} i ON o.id=i.order_id GROUP BY o.id,o.subtotal HAVING COUNT(i.id)<1 OR COUNT(i.id)>200 OR SUM(i.line_total)!=o.subtotal) AS complete_item_subtotals,
+              NOT EXISTS(SELECT 1 FROM ${itemTable} WHERE typeof(quantity)!='integer' OR quantity<1 OR typeof(unit_price)!='integer' OR unit_price<0 OR typeof(line_total)!='integer' OR line_total<0) AS line_types_compatible,
+              NOT EXISTS(SELECT 1 FROM ${orderTable} WHERE typeof(subtotal)!='integer' OR subtotal<0 OR typeof(shipping_fee)!='integer' OR shipping_fee<0 OR typeof(total)!='integer' OR total<0 OR total!=subtotal+shipping_fee) AS order_amounts_compatible`;
+            const result=(await query(sql))[0];
+            console.log('RC15 historical order shape '+orderTable+': '+JSON.stringify(result));
+          }
+          console.log('RC15 data-shape inspection is read-only and logs booleans only. This is not migration or release approval.');
           console.log('Read-only preflight completed. No backups, migrations or deployments executed.');
           NODE
