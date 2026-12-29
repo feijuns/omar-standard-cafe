@@ -55,8 +55,54 @@
 #message:empty{display:none}.member-card{padding:14px 18px}.member-card h2{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.member-nav{margin:10px 0}.order{margin-top:12px}.order-top{display:block}.order-states{display:flex;flex-wrap:wrap;gap:6px 16px;margin:6px 0 0;font-size:14px}.order-states b{font-weight:600}.order summary{min-height:44px}#copyCode{min-width:6em}#ordersPanel>.actions{justify-content:space-between;margin-top:12px}
 </style>
 <link rel="stylesheet" href="/assets/delivery-editor.css">
+<style>
+#version {display:flex;align-items:center;justify-content:space-between;gap:10px;color:#303a44;background:#f3eddf;padding:3px 5%;font-size:13px}
+#version a{flex:none;line-height:44px;font-weight:bold}
+.trial body{background:#f7f7f5;--ink:#303a44;--line:#dde1dc;--muted:#586561;--accent:#205c4c}
+.trial header{background:#fff;padding-block:14px;font-size:14px}
+.trial main{max-width:800px;padding-top:28px}
+.trial h1{font-size:28px;letter-spacing:.05em}
+.trial .eyebrow{font-size:11px;color:var(--accent)}
+.trial #loginPanel{padding:clamp(20px,5vw,44px);border-top:4px solid var(--accent);margin-top:20px}
+.trial #loginPanel h2{font-size:clamp(21px,4vw,29px)}
+.trial #loginPanel p{color:var(--muted);margin:8px 0}
+.trial #loginPanel .actions{gap:20px}
+.trial #loginButton{background:#007c40;border:none;min-width:220px;min-height:52px}
+.trial summary{cursor:pointer;min-height:44px;padding-block:10px;color:var(--ink);font-weight:600}
+.trial .member-card{border:0;padding:20px 24px;background:#273a39}
+.trial .member-card small{color:#cadbd4}
+.trial .member-card summary,.trial .member-card details{color:white;margin:0}
+.trial .member-card details{border-top:1px solid #ffffff40;margin-top:12px}
+.trial #memberNumber{letter-spacing:.04em;overflow-wrap:anywhere;font:600 clamp(21px,5vw,29px) monospace}
+.trial .code-row{justify-content:space-between;margin-bottom:8px}
+.trial #copyCode{font-size:14px;background:#edf5f0;border:none}
+.trial .member-nav{position:sticky;top:0;z-index:2;background:#f7f7f5;padding:6px 0;font-size:15px}
+.trial .member-nav a{border:0;border-radius:8px}
+.trial .member-nav a[aria-current=page],.trial #saveProfile{color:white;background:var(--ink)}
+.trial .order-states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}
+.trial .order-states span{background:#eef4f0;padding:10px 14px;color:#405851;border-radius:8px;font-size:13px}
+.trial .order-states b{display:block;color:#193f33;font-size:16px}
+.trial .order{padding-bottom:10px}
+.trial #refreshOrders{font-size:14px;border-color:var(--line)}
+.trial #ordersPanel>p,.trial .muted{font-size:14px}
+.trial .coffee-row{flex-wrap:wrap;align-items:center}
+.trial .coffee-row>div{flex:1 1 140px}
+.trial details{margin-top:14px}
+.trial #loginHelp{border-top:1px solid var(--line);margin-top:24px}
+@media(max-width:520px){
+.trial main{padding:16px 14px 60px}
+.trial #loginPanel .actions{display:grid;gap:8px;text-align:center}
+.trial #loginPanel a{line-height:44px}
+.trial .member-card{padding:14px 16px}
+.trial .member-nav{font-size:14px}
+.trial .order-states span{padding:8px}
+.trial .order-states b{font-size:14px}
+.trial .panel,.trial .order{padding-inline:14px}
+}
+</style>
 </head>
 <body>
+<div id="version" hidden><span id="mode"></span><a id="switch" href="/account?ui=classic">切回原版</a></div>
   <header>
     <a href="/" aria-label="Omar Standard Cafe 首頁"><img src="/assets/logo-main-transparent.png" alt="Omar Standard Cafe" /></a>
     <a href="/">繼續選購</a>
@@ -65,17 +111,21 @@
     <small class="eyebrow">MEMBER CENTER</small><h1>會員中心</h1>
 
     <div id="message" role="status" aria-live="polite">正在確認登入狀態…</div>
+    <button hidden id="retry">重新確認登入狀態</button>
+    <a id="backCheckout" hidden href="/#checkout">回到結帳</a>
     <section class="panel" id="loginPanel" hidden>
       <h2>用 LINE 登入會員</h2>
       <p>以 LINE 帳號登入，即可編輯個人資料、預填訂購資料，並查閱自己的訂單。</p>
       <div class="actions"><a class="button line-login" id="loginButton" href="/api/auth/line/start">使用 LINE 登入</a><a href="/">先逛逛咖啡豆</a></div>
       <p class="muted" id="loginUnavailable" hidden>會員登入準備中。目前可直接以訪客身分訂購，送出後會顯示完整明細。</p>
+      <details hidden id="loginHelp"><summary>在門市買過，需要重新註冊嗎？</summary>直接用 LINE 登入，再將會員編號提供給店家核對。登入不會自動合併門市紀錄。</details>
     </section>
     <section id="memberPanel" hidden>
       <div class="panel member-card">
         <h2 id="memberName"></h2><small>會員編號</small>
         <div class="code-row"><strong id="memberNumber"></strong><button id="copyCode" aria-live="polite">複製編號</button></div>
         <span id="bindingStatus"></span><span id="copyStatus" role="status"></span>
+        <details id="linkHelp" hidden><summary>如何連結門市紀錄？</summary>結帳時出示上方編號，或複製編號後<a href="https://lin.ee/x9bLHkF" target="_blank" rel="noopener noreferrer">聯繫官方 LINE</a>，由店家核對身分。僅顯示核對後開放的明細。<br><button type="button" id="refreshLink">我已聯繫店家，重新確認</button></details>
       </div>
       <nav class="member-nav" aria-label="會員功能">
         <a href="#orders">我的訂單</a><a href="#coffee">買過的咖啡</a><a href="#profile">個人資料</a>
@@ -116,6 +166,67 @@
 <script src="/assets/taiwan-address.js"></script>
 <script>
 const byId=id=>document.getElementById(id);
+
+function readFlag(key){try{return sessionStorage.getItem(key)}catch{return null}}
+function flag(key,value){try{if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key)}catch{}}
+const choice=new URLSearchParams(location.search).get('ui');
+if(choice==='classic'||choice==='trial')flag('omar-member-ui',choice);
+const trial=choice!=='classic'&&(choice==='trial'||readFlag('omar-member-ui')!=='classic');
+const loginLink=byId('loginButton');
+let edited=false;
+const version=byId('version');
+{
+  version.hidden=false;
+  byId('mode').textContent=trial?'會員中心新版':'會員中心原版';
+  byId('switch').textContent=trial?'切回原版':'返回新版';
+  function switchLink(){byId('switch').href='/account?ui='+(trial?'classic':'trial')+(['#orders','#profile','#coffee'].includes(location.hash)?location.hash:'')}
+  switchLink();window.addEventListener('hashchange',switchLink);
+  document.querySelector('.member-nav').addEventListener('click',()=>queueMicrotask(switchLink));
+  byId('switch').addEventListener('click',e=>{
+    if(edited&&!confirm('尚有未儲存的修改。要放棄修改並切換版本嗎？')){e.preventDefault();return}
+    switchLink();
+  });
+}
+if(trial){
+  document.documentElement.classList.add('trial');
+  document.querySelector('#loginPanel h2').textContent='查看訂單，找回喜歡的咖啡';
+  document.querySelector('#loginPanel p').textContent='使用 LINE 登入，查詢付款與出貨進度。下次訂購也能直接帶入收件資料。';
+  byId('loginHelp').hidden=false;
+  document.querySelector('.notice').hidden=true;
+  document.querySelector('.member-card').prepend(Object.assign(document.createElement('small'),{textContent:'LINE 已登入'}));
+  document.querySelector('.member-nav a[href="#profile"]').textContent='資料與配送';
+  byId('refreshOrders').textContent='更新進度';
+  byId('retry').onclick=loadSession;
+  byId('refreshLink').onclick=async()=>{
+    const btn=byId('refreshLink');
+    btn.disabled=true;
+    try{
+      const generation=sessionGeneration;
+      const response=await fetch('/api/member/session',{cache:'no-store'});
+      if(!response.ok)throw Error();
+      const {member}=await response.json();if(generation!==sessionGeneration)return;
+      if(!member||member.memberCode!==byId('memberNumber').textContent){location.reload();return}
+      if(!member.storeLinked){byId('copyStatus').textContent='目前尚未連結，請等店家確認後再查詢。';return}
+      byId('bindingStatus').textContent='門市紀錄已連結';
+      byId('copyStatus').textContent='';
+      byId('linkHelp').hidden=true;
+      ordersLoaded=false;await loadOrders();
+    }catch{byId('copyStatus').textContent='無法確認連結狀態，請稍後重試。'}
+    finally{btn.disabled=false}
+  };
+  {
+    let busy=false;
+    loginLink.onclick=e=>{
+      if(busy){e.preventDefault();return}
+      if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+      const tab=location.hash;
+      flag('omar-login-tab',['#orders','#profile','#coffee'].includes(tab)?tab:null);
+      busy=true;loginLink.textContent='正在前往 LINE…';
+      setTimeout(()=>{busy=false;loginLink.textContent='使用 LINE 登入'},8000);
+    };
+  }
+}
+
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const money=value=>new Intl.NumberFormat('zh-TW').format(Number(value)||0)+'元';
 function orderTime(value) {const date=new Date(value);return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(date);}
@@ -162,12 +273,13 @@ function coffeeHistory(orders){
     for(const item of order.items){
       if(seen.has(item.name))continue;
       seen.add(item.name);
-      const bean=catalogProducts.find(product=>product.name===item.name);
+      const matches=catalogProducts.filter(product=>product.name===item.name);
+      const bean=trial&&matches.length!==1?null:matches[0];
       const notes=bean?.tastingNotes||'';
       const words=notes.split(/[、，,・／/]/).map(note=>note.trim()).filter(Boolean);
       const similar=bean?.soldOut && catalogProducts.find(product=>!product.soldOut && words.some(word=>product.tastingNotes?.includes(word)));
       const target=bean&&!bean.soldOut?bean:similar;
-      cards.push('<article class="coffee-row">'+(bean?'<img src="'+escapeHtml(bean.image)+'" alt="" loading="lazy">':'')+'<div><h3>'+escapeHtml(item.name)+'</h3><small>'+escapeHtml(notes)+'</small><p>上次購買 '+escapeHtml(orderTime(order.createdAt).split(' ')[0])+' · '+escapeHtml(item.variant)+'</p>'
+      cards.push('<article class="coffee-row">'+(bean?'<img src="'+escapeHtml(bean.image)+'" alt="" loading="lazy">':'')+'<div><h3>'+escapeHtml(item.name)+'</h3>'+'<small>'+escapeHtml(notes)+'</small><p>上次購買 '+escapeHtml(orderTime(order.createdAt).split(' ')[0])+' · '+escapeHtml(item.variant)+'</p>'
         +(bean?.soldOut?'<small>本期售完</small>':'')+(target?'<a class="button" href="/?coffee='+encodeURIComponent(target.id)+'">'+(similar?'看相近風味':'選購規格')+'</a>':'<a href="/">查看本期豆單</a>')+'</div></article>');
     }
   }
@@ -189,10 +301,11 @@ function orderHeader(order){
     +'<div class="order-states"><span>付款　<b>'+escapeHtml(payment)+'</b></span><span>出貨　<b>'+escapeHtml(shipping)+'</b></span></div></div>';
 }
 profileForm.elements.shippingMethod.addEventListener('change',()=>{deliveryLabel();byId('profileStatus').textContent='儲存後會記住各配送方式的資料。';});
-profileForm.addEventListener('input',()=>{byId('profileStatus').textContent='尚有未儲存的修改。';});
+profileForm.addEventListener('change',()=>{edited=true});
+profileForm.addEventListener('input',()=>{edited=true;byId('profileStatus').textContent='尚有未儲存的修改。';});
 profileForm.addEventListener('submit',async event=>{
   event.preventDefault();const addressError=globalThis.OmarAddress.addressError(profileForm.elements.shippingMethod.value,profileForm.elements.deliveryDetail.value);if(addressError){byId('profileStatus').textContent=addressError;profileForm.elements.deliveryDetail.focus();return;}byId('saveProfile').disabled=true;byId('profileStatus').textContent='儲存中…';
-  try{const data=Object.fromEntries(new FormData(profileForm));data.destinations=profileEditor.changes();const response=await fetch('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');currentProfile=result.profile;byId("reviewOrderProfile").hidden=true;byId("saveProfile").textContent="儲存個人資料";profileEditor.load(currentProfile,true);byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent='已儲存，下次結帳會自動帶入。';}
+  try{const data=Object.fromEntries(new FormData(profileForm));data.destinations=profileEditor.changes();const response=await fetch('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');edited=false;currentProfile=result.profile;byId("reviewOrderProfile").hidden=true;byId("saveProfile").textContent="儲存個人資料";profileEditor.load(currentProfile,true);byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent='已儲存，下次結帳會自動帶入。';}
   catch(error){byId('profileStatus').textContent=error.message;}
   finally{byId('saveProfile').disabled=false;}
 });
@@ -202,6 +315,7 @@ function progressMarkup(order){
 }
 async function loadOrders() {
   if(loadingOrders)return;
+  const expanded=new Set(trial?[...byId('orders').querySelectorAll('details[open]')].map(el=>el.dataset.order):[]);
   const generation=sessionGeneration;
   loadingOrders=true;byId('refreshOrders').disabled=true;
   byId('orders').textContent='正在讀取訂單…';byId('coffee').textContent='正在讀取消費紀錄…';
@@ -213,19 +327,30 @@ async function loadOrders() {
     if(!response.ok)throw new Error(result.error||'訂單讀取失敗，請再試一次。');
     ordersLoaded=true;
     byId('coffee').innerHTML=coffeeHistory(result.orders);
-    byId('orders').innerHTML=result.orders.length?result.orders.map(order=>'<article class="order">'+orderHeader(order)+'<details><summary>查看訂單明細</summary><p>訂單編號：'+escapeHtml(order.id)+'</p>'+progressMarkup(order)+'<ul class="items">'+order.items.map(item=>'<li><div><strong>'+escapeHtml(item.name)+'</strong><div class="item-meta">'+escapeHtml(item.variant)+' × '+escapeHtml(item.quantity)+'</div></div><span class="money">'+money(item.lineTotal)+'</span></li>').join('')+'</ul><div class="totals"><div><span>商品小計</span><span>'+money(order.subtotal)+'</span></div><div><span>運費</span><span>'+money(order.shippingFee)+'</span></div><div class="total"><span>總計</span><span>'+money(order.total)+'</span></div></div><div class="details"><p>收件人：'+escapeHtml(order.recipientName)+'</p><p>配送方式：'+escapeHtml(order.shippingMethod)+'</p><p>付款方式：'+escapeHtml(order.paymentMethod)+'</p>'+(order.note?'<p>備註：'+escapeHtml(order.note)+'</p>':'')+'</div></details></article>').join(''):'<div class="panel"><h2>目前還沒有會員訂單</h2><p>登入後完成的訂購會自動出現在這裡。</p><a href="/">挑選喜歡的咖啡豆</a></div>';
+    byId('orders').innerHTML=result.orders.length?result.orders.map(order=>'<article class="order">'+orderHeader(order)+'<details'+(trial?' data-order="'+escapeHtml(order.id)+'"'+(expanded.has(String(order.id))?' open':''):'')+'><summary>查看訂單明細</summary><p>訂單編號：'+escapeHtml(order.id)+'</p>'+progressMarkup(order)+'<ul class="items">'+order.items.map(item=>'<li><div><strong>'+escapeHtml(item.name)+'</strong><div class="item-meta">'+escapeHtml(item.variant)+' × '+escapeHtml(item.quantity)+'</div></div><span class="money">'+money(item.lineTotal)+'</span></li>').join('')+'</ul><div class="totals"><div><span>商品小計</span><span>'+money(order.subtotal)+'</span></div><div><span>運費</span><span>'+money(order.shippingFee)+'</span></div><div class="total"><span>總計</span><span>'+money(order.total)+'</span></div></div><div class="details"><p>收件人：'+escapeHtml(order.recipientName)+'</p><p>配送方式：'+escapeHtml(order.shippingMethod)+'</p><p>付款方式：'+escapeHtml(order.paymentMethod)+'</p>'+(order.note?'<p>備註：'+escapeHtml(order.note)+'</p>':'')+'</div></details></article>').join(''):'<div class="panel"><h2>目前還沒有會員訂單</h2><p>登入後完成的訂購會自動出現在這裡。</p><a href="/">挑選喜歡的咖啡豆</a></div>';
   }catch(error){if(generation!==sessionGeneration)return;ordersLoaded=false;byId('orders').textContent=error.message;byId('coffee').textContent=error.message;}
   finally{if(generation===sessionGeneration){loadingOrders=false;byId('refreshOrders').disabled=false;}}
 }
 async function loadSession() {
+  byId('retry').hidden=true;
+  byId('backCheckout').hidden=true;
+  const attempt=sessionGeneration+1;
   sessionGeneration++;ordersLoaded=false;loadingOrders=false;activeTab='';positions.clear();
   byId('orders').textContent='';byId('coffee').textContent='';byId('refreshOrders').disabled=false;
   byId('loginPanel').hidden=true;byId('memberPanel').hidden=true;
   try {
     const response=await fetch('/api/member/session',{cache:'no-store'}),result=await response.json();
+    if(attempt!==sessionGeneration)return;
     if(!response.ok)throw new Error(result.error||'無法確認登入狀態，請重新整理。');
     if(result.member){
       byId('memberName').textContent=result.member.displayName+'，你好';byId('memberNumber').textContent=result.member.memberCode;byId('bindingStatus').textContent=result.member.storeLinked?'門市紀錄已連結':'到店結帳時可出示此編號';byId('copyStatus').textContent='';
+      if(trial){
+        byId('linkHelp').hidden=!!result.member.storeLinked;
+        byId('linkHelp').open=false;
+        byId('bindingStatus').textContent=result.member.storeLinked?'門市紀錄已連結':'尚未連結門市紀錄';
+        const target=readFlag('omar-login-tab');flag('omar-login-tab',null);
+        if(!location.hash&&['#orders','#profile','#coffee'].includes(target))history.replaceState(null,'',target);
+      }
       currentProfile=result.member.profile;for(const key of ['name','phone','email','recipientName','recipientPhone','shippingMethod','deliveryDetail'])profileForm.elements[key].value=currentProfile[key]||'';
       byId('reviewOrderProfile').hidden=!currentProfile.needsConfirmation;
       byId('saveProfile').textContent=currentProfile.needsConfirmation?'確認並儲存':'儲存個人資料';
@@ -235,18 +360,50 @@ async function loadSession() {
     else{
       byId('loginPanel').hidden=false;byId('loginButton').hidden=!result.lineConfigured;byId('loginUnavailable').hidden=result.lineConfigured;
       byId('message').textContent=loginResult==='failed'?'LINE 登入未完成，請再試一次。':result.lineConfigured?'請使用 LINE 登入以查看你的訂單。':'會員登入準備中。';
+      if(trial){
+        if(loginResult==='unavailable')byId('message').textContent='LINE 登入暫時無法使用，請稍後再試。';
+        else if(result.lineConfigured&&loginResult!=='failed')byId('message').textContent='';
+        try{
+          const age=Date.now()-JSON.parse(readFlag('omar-checkout-login-draft')).time;
+          if(loginResult==='failed'&&age>=0&&age<1800000){
+            byId('backCheckout').hidden=false;
+            loginLink.href='/api/auth/line/start?returnTo=checkout';
+          }
+        }catch{}
+      }
     }
-  }catch(error){byId('message').textContent=error.message;}
+  }catch(error){
+    if(attempt!==sessionGeneration)return;
+    byId('message').textContent=trial?'暫時無法確認登入狀態，請重新連線後再試。':error.message;
+    byId('retry').hidden=!trial;
+  }
 }
 const params=new URLSearchParams(location.search),loginResult=params.get('login');
 if(params.has('login')){params.delete('login');history.replaceState(null,'',location.pathname+(params.toString()?'?'+params.toString():'')+location.hash);}
-byId('refreshOrders').addEventListener('click',loadOrders);
+byId('refreshOrders').addEventListener('click',async()=>{
+  if(!trial)return loadOrders();
+  const generation=sessionGeneration;
+  byId('refreshOrders').disabled=true;
+  try{
+    const response=await fetch('/api/member/session',{cache:'no-store'});
+    if(!response.ok)throw Error();
+    const {member}=await response.json();
+    if(generation!==sessionGeneration)return;
+    if(!member||member.memberCode!==byId('memberNumber').textContent){await loadSession();return}
+    byId('bindingStatus').textContent=member.storeLinked?'門市紀錄已連結':'尚未連結門市紀錄';
+    byId('linkHelp').hidden=!!member.storeLinked;
+    byId('copyStatus').textContent='';
+    byId('message').textContent='';
+    await loadOrders();
+  }catch{if(generation===sessionGeneration)byId('message').textContent='無法更新會員狀態，請稍後重試。'}
+  finally{if(generation===sessionGeneration)byId('refreshOrders').disabled=false}
+});
 byId('logoutButton').addEventListener('click',async()=>{
   byId('logoutButton').disabled=true;
   try{
     const response=await fetch('/api/member/session',{method:'DELETE'}),result=await response.json();
     if(!response.ok)throw new Error(result.error||'登出失敗，請再試一次。');
-    byId('orders').textContent='';byId('memberName').textContent='';byId('memberNumber').textContent='';profileForm.reset();currentProfile=null;byId('profileStatus').textContent='';await loadSession();
+    byId('orders').textContent='';byId('memberName').textContent='';byId('memberNumber').textContent='';edited=false;profileForm.reset();currentProfile=null;byId('profileStatus').textContent='';await loadSession();
   }catch(error){byId('message').textContent=error.message;}
   finally{byId('logoutButton').disabled=false;}
 });
