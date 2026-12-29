@@ -175,12 +175,13 @@ const trial=choice!=='classic'&&(choice==='trial'||readFlag('omar-member-ui')!==
 const loginLink=byId('loginButton');
 let edited=false;
 const version=byId('version');
-if(trial){
+{
   version.hidden=false;
-  byId('mode').textContent='會員中心新版';
-  byId('switch').textContent=trial?'切回原版':'試用新版';
+  byId('mode').textContent=trial?'會員中心新版':'會員中心原版';
+  byId('switch').textContent=trial?'切回原版':'返回新版';
   function switchLink(){byId('switch').href='/account?ui='+(trial?'classic':'trial')+(['#orders','#profile','#coffee'].includes(location.hash)?location.hash:'')}
-  switchLink();
+  switchLink();window.addEventListener('hashchange',switchLink);
+  document.querySelector('.member-nav').addEventListener('click',()=>queueMicrotask(switchLink));
   byId('switch').addEventListener('click',e=>{
     if(edited&&!confirm('尚有未儲存的修改。要放棄修改並切換版本嗎？')){e.preventDefault();return}
     switchLink();
@@ -379,7 +380,24 @@ async function loadSession() {
 }
 const params=new URLSearchParams(location.search),loginResult=params.get('login');
 if(params.has('login')){params.delete('login');history.replaceState(null,'',location.pathname+(params.toString()?'?'+params.toString():'')+location.hash);}
-byId('refreshOrders').addEventListener('click',loadOrders);
+byId('refreshOrders').addEventListener('click',async()=>{
+  if(!trial)return loadOrders();
+  const generation=sessionGeneration;
+  byId('refreshOrders').disabled=true;
+  try{
+    const response=await fetch('/api/member/session',{cache:'no-store'});
+    if(!response.ok)throw Error();
+    const {member}=await response.json();
+    if(generation!==sessionGeneration)return;
+    if(!member||member.memberCode!==byId('memberNumber').textContent){await loadSession();return}
+    byId('bindingStatus').textContent=member.storeLinked?'門市紀錄已連結':'尚未連結門市紀錄';
+    byId('linkHelp').hidden=!!member.storeLinked;
+    byId('copyStatus').textContent='';
+    byId('message').textContent='';
+    await loadOrders();
+  }catch{if(generation===sessionGeneration)byId('message').textContent='無法更新會員狀態，請稍後重試。'}
+  finally{if(generation===sessionGeneration)byId('refreshOrders').disabled=false}
+});
 byId('logoutButton').addEventListener('click',async()=>{
   byId('logoutButton').disabled=true;
   try{
