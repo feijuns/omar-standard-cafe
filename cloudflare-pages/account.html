@@ -176,13 +176,18 @@ const choice=new URLSearchParams(location.search).get('ui');
 if(choice==='classic'||choice==='trial')flag('omar-member-ui',choice);
 const trial=choice==='trial'||(!choice&&readFlag('omar-member-ui')==='trial');
 const loginLink=byId('loginButton');
+let edited=false;
 const version=byId('version');
 if(demo||trial){
   version.hidden=false;
   byId('mode').textContent=(demo?'示範資料 · 請勿輸入個資 · ':'')+(trial?'新版':'原版');
   byId('switch').textContent=trial?'切回原版':'試用新版';
   function switchLink(){byId('switch').href='/account?ui='+(trial?'classic':'trial')+(['#orders','#profile','#coffee'].includes(location.hash)?location.hash:'')}
-  switchLink();byId('switch').addEventListener('click',switchLink);
+  switchLink();
+  byId('switch').addEventListener('click',e=>{
+    if(edited&&!confirm('尚有未儲存的修改。要放棄修改並切換版本嗎？')){e.preventDefault();return}
+    switchLink();
+  });
 }
 let signed=readFlag('omar-preview-user')==='yes';
 let sample={name:'示範會員',phone:'0900000000',shippingMethod:'中華郵政宅配'};
@@ -204,7 +209,7 @@ if(demo){
   loginLink.href='/account?ui='+(trial?'trial':'classic');
   loginLink.textContent='模擬 LINE 登入';
   loginLink.onclick=e=>{e.preventDefault();signed=true;flag('omar-preview-user','yes');loadSession()};
-  byId('simulate').hidden=false;
+  byId('simulate').hidden=false;byId('simulate').style.cssText='margin-top:14px;font-size:13px;border-color:#ddd';
   byId('simulate').onclick=()=>{byId('message').textContent='LINE 登入未完成，請再試一次。';loginLink.focus()};
 }
 if(trial){
@@ -282,7 +287,7 @@ function coffeeHistory(orders){
       const words=notes.split(/[、，,・／/]/).map(note=>note.trim()).filter(Boolean);
       const similar=bean?.soldOut && catalogProducts.find(product=>!product.soldOut && words.some(word=>product.tastingNotes?.includes(word)));
       const target=bean&&!bean.soldOut?bean:similar;
-      cards.push('<article class="coffee-row">'+(bean?'<img src="'+escapeHtml(bean.image)+'" alt="" loading="lazy">':'')+'<div><h3>'+escapeHtml(item.name)+'</h3>'+(trial?'<small>購買於 '+escapeHtml(orderTime(order.createdAt).split(' ')[0])+'</small><br>':'')+'<small>'+escapeHtml(notes)+'</small><p>上次購買 '+escapeHtml(orderTime(order.createdAt).split(' ')[0])+' · '+escapeHtml(item.variant)+'</p>'
+      cards.push('<article class="coffee-row">'+(bean?'<img src="'+escapeHtml(bean.image)+'" alt="" loading="lazy">':'')+'<div><h3>'+escapeHtml(item.name)+'</h3>'+'<small>'+escapeHtml(notes)+'</small><p>上次購買 '+escapeHtml(orderTime(order.createdAt).split(' ')[0])+' · '+escapeHtml(item.variant)+'</p>'
         +(bean?.soldOut?'<small>本期售完</small>':'')+(target?'<a class="button" href="/?coffee='+encodeURIComponent(target.id)+'">'+(similar?'看相近風味':'選購規格')+'</a>':'<a href="/">查看本期豆單</a>')+'</div></article>');
     }
   }
@@ -304,10 +309,11 @@ function orderHeader(order){
     +'<div class="order-states"><span>付款　<b>'+escapeHtml(payment)+'</b></span><span>出貨　<b>'+escapeHtml(shipping)+'</b></span></div></div>';
 }
 profileForm.elements.shippingMethod.addEventListener('change',()=>{deliveryLabel();byId('profileStatus').textContent='儲存後會記住各配送方式的資料。';});
-profileForm.addEventListener('input',()=>{byId('profileStatus').textContent='尚有未儲存的修改。';});
+profileForm.addEventListener('change',()=>{edited=true});
+profileForm.addEventListener('input',()=>{edited=true;byId('profileStatus').textContent='尚有未儲存的修改。';});
 profileForm.addEventListener('submit',async event=>{
   event.preventDefault();const addressError=globalThis.OmarAddress.addressError(profileForm.elements.shippingMethod.value,profileForm.elements.deliveryDetail.value);if(addressError){byId('profileStatus').textContent=addressError;profileForm.elements.deliveryDetail.focus();return;}byId('saveProfile').disabled=true;byId('profileStatus').textContent='儲存中…';
-  try{const data=Object.fromEntries(new FormData(profileForm));data.destinations=profileEditor.changes();const response=await memberRequest('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');currentProfile=result.profile;byId("reviewOrderProfile").hidden=true;byId("saveProfile").textContent="儲存個人資料";profileEditor.load(currentProfile,true);byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent=demo?'示範變更只在本頁有效。':'已儲存，下次結帳會自動帶入。';}
+  try{const data=Object.fromEntries(new FormData(profileForm));data.destinations=profileEditor.changes();const response=await memberRequest('/api/member/profile',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'儲存失敗，請再試一次。');edited=false;currentProfile=result.profile;byId("reviewOrderProfile").hidden=true;byId("saveProfile").textContent="儲存個人資料";profileEditor.load(currentProfile,true);byId('memberName').textContent=result.profile.name+'，你好';byId('profileStatus').textContent=demo?'示範變更只在本頁有效。':'已儲存，下次結帳會自動帶入。';}
   catch(error){byId('profileStatus').textContent=error.message;}
   finally{byId('saveProfile').disabled=false;}
 });
@@ -386,7 +392,7 @@ byId('logoutButton').addEventListener('click',async()=>{
   try{
     const response=await memberRequest('/api/member/session',{method:'DELETE'}),result=await response.json();
     if(!response.ok)throw new Error(result.error||'登出失敗，請再試一次。');
-    byId('orders').textContent='';byId('memberName').textContent='';byId('memberNumber').textContent='';profileForm.reset();currentProfile=null;byId('profileStatus').textContent='';await loadSession();
+    byId('orders').textContent='';byId('memberName').textContent='';byId('memberNumber').textContent='';edited=false;profileForm.reset();currentProfile=null;byId('profileStatus').textContent='';await loadSession();
   }catch(error){byId('message').textContent=error.message;}
   finally{byId('logoutButton').disabled=false;}
 });
