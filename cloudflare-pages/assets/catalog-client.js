@@ -7,6 +7,9 @@
     if (payload?.schema !== 'omar-product-catalog-v1' || !/^[a-f0-9]{64}$/.test(payload.revision || '') ||
         !Array.isArray(payload.hidden) || !Array.isArray(payload.items) || !payload.edits ||
         typeof payload.edits !== 'object' || Array.isArray(payload.edits)) fail('Invalid catalog envelope');
+    const extra = payload.items.filter(p=>/^bean-new-[a-f0-9]{32}$/.test(p?.product_id));
+    if(extra.some(p=>!payload.edits[p.product_id] || !p.availability_managed)) fail('Invalid custom bean');
+    baseProducts = baseProducts.concat(extra.map(p=>({id:p.product_id, order:p.order,image:'./assets/logo-main-transparent.png'})));
     const beanIds = new Set(baseProducts.map(p => p.id));
     const expected = [...baseProducts, ...assortedProducts];
     const expectedIds = new Set(expected.map(p => p.id));

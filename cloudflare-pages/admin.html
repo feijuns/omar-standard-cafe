@@ -917,6 +917,36 @@ button:disabled { cursor: wait; opacity: .55; }
 .admin #beanManager { margin-top:0; }
 @media(max-width:520px){ .admin-sections a{flex:1; padding-inline:8px} }
 </style>
+<style>
+.catalogHeading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#beanManager #newBean{background:#303a44;color:white;border-color:#303a44;font-weight:700}
+#beanManager #beanCounts{margin:4px 0;color:#576573;font-size:14px}
+#beanManager .bean-tools{margin:16px 0;padding:14px;border-radius:12px;background:#f5f6f7;gap:10px}
+#beanManager .bean-tools label:first-child{flex:3 1 260px}
+#beanManager .bean-tools :is(input,select){width:100%;min-width:0;font-size:16px}
+#beanManager li{padding:16px 0}
+#beanManager .bean-name img{width:58px;height:89px;object-fit:contain;border-radius:6px}
+#beanManager .bean-name>div{min-width:0;overflow-wrap:anywhere}
+#beanManager .bean-name small{display:block;color:#62707c;margin:5px 0}
+#beanManager .bean-state{display:inline-block;margin:0 0 0 8px;background:#e5f1ec;color:#285645;padding:2px 7px;border-radius:6px;font-size:12px}
+#beanManager .bean-state[data-listed=false]{background:#f2f0ec;color:#64574a}
+.bean-price{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
+#beanEditForm :is(input,textarea,select){min-height:44px;min-width:0;max-width:100%;font-size:16px;box-sizing:border-box}
+#beanEditForm select{padding:8px;border:1px solid #ccd4da;border-radius:6px;background:white;color:inherit}
+#beanEditForm .bean-photo label{flex:1}
+#beanEditForm footer{position:sticky;bottom:0;background:white;padding:10px 0;margin:0}
+#beanEditForm footer button{min-height:44px}
+#beanEditStatus:empty,#productStatus:empty{display:none}
+@media(max-width:600px){
+ #beanManager .bean-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:10px}
+ #beanManager .bean-tools label:first-child{grid-column:1/-1}
+ #beanManager li{grid-template-columns:1fr;gap:10px}
+ #beanManager .bean-row-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ #beanEditDialog{width:96vw;max-width:96vw}
+ #beanEditFields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #beanEditFields label:not(:nth-child(3)):not(:nth-child(4)){grid-column:1/-1}
+}
+</style>
 </head>
 <body>
 
@@ -967,10 +997,10 @@ button:disabled { cursor: wait; opacity: .55; }
     </div>
     </section>
     <section id="beanManager" aria-labelledby="beanHeading" hidden>
-      <h2 id="beanHeading">咖啡豆上架管理</h2>
+      <div class="catalogHeading"><h2 id="beanHeading">咖啡豆管理</h2><button id="newBean" type="button">＋ 新增豆款</button></div>
       <p id="beanCounts"></p>
       <div class="bean-tools">
-        <label>搜尋豆款<input id="beanSearch" type="search" placeholder="輸入中文或英文品名"></label>
+        <label>搜尋豆款<input id="beanSearch" type="search" placeholder="品名、產地、風味"></label>
         <label>販售狀態<select id="beanFilter"><option value="all">全部</option><option value="true">販售中</option><option value="false">已下架</option></select></label>
         <button id="beanRefresh" type="button">更新清單</button>
       </div>
@@ -985,8 +1015,9 @@ button:disabled { cursor: wait; opacity: .55; }
       <h2 id="beanEditTitle">編輯豆款</h2>
       <div class="bean-photo">
         <img id="beanEditPreview" alt="商品圖預覽">
-        <label>更換商品圖<input id="beanEditFile" type="file" accept="image/jpeg,image/png,image/webp"><small>支援 JPG、PNG、WebP，上傳前會自動縮圖。</small></label>
+        <label>商品圖<input id="beanEditFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
       </div>
+      <label>商品分類<select required name="categoryZh"><option value="">選擇分類</option><option>日曬 &amp; 蜜處理</option><option>水洗 &amp; 濕剝法</option><option>獨家配方</option></select></label>
       <div id="beanEditFields"></div>
       <p role="status" id="beanEditStatus"></p>
       <footer class="nav"><button type="button" id="beanEditCancel">取消</button><button type="submit" class="primary-button">儲存並更新官網</button></footer>
@@ -1006,7 +1037,7 @@ button:disabled { cursor: wait; opacity: .55; }
     </form>
   </dialog>
 
-<script src="/assets/coffee-catalog.js"></script>
+
 <script>
 const headers = ["訂單編號","訂單時間","訂購人姓名","訂購人電話","訂購人 Email","收件人姓名","收件人電話","商品名稱","規格","數量","單價","金額","售出金額","配送方式","配送資料","付款方式","備註","商品小計","運費","訂單總計","發票號碼","發票金額","收款日期","是否已出貨","商品編號","規格編號","訂單明細編號"];
 let orderRows = [];
@@ -1075,6 +1106,7 @@ let preparedImage = null;
 let imagePending = false;
 let editSaving = false;
 
+document.getElementById("newBean").onclick = () => openBeanEdit({image:"/assets/logo-main-transparent.png"});
 function openBeanEdit(product) {
   editingProduct = product;
   preparedImage = null;
@@ -1083,7 +1115,10 @@ function openBeanEdit(product) {
   beanEditStatus.textContent = "";
   beanEditFields.replaceChildren();
   beanEditPreview.src = product.image;
-  document.getElementById("beanEditTitle").textContent = "編輯 " + product.name;
+  document.getElementById("beanEditTitle").textContent = product.id ? "編輯 " + product.name : "新增豆款";
+  beanEditForm.elements.categoryZh.value = product.categoryZh || "";
+  beanEditForm.querySelector('[type="submit"]').textContent=product.id?"儲存變更":"上架官網與 POS";
+  beanEditDialog.scrollTop=0;
   for (const [key, caption, limit] of beanFields) {
     const label = document.createElement("label");
     label.textContent = caption;
@@ -1097,7 +1132,7 @@ function openBeanEdit(product) {
       field.max = 99999;
       field.required = true;
     }
-    if (key === "name") field.required = true;
+    if (key === "name" || (!product.id && ["infoZh","tastingNotes"].includes(key))) field.required = true;
     label.append(field);
     beanEditFields.append(label);
   }
@@ -1146,20 +1181,21 @@ beanEditForm.addEventListener("submit", async event => {
   if (editSaving || imagePending) return;
   const values = Object.fromEntries(new FormData(beanEditForm));
   for (const key of ["halfPoundPrice","dripPrice"]) values[key] = Number(values[key]);
+  if(!editingProduct.id && !preparedImage){beanEditStatus.textContent="請選擇商品圖";beanEditFile.focus();return}
   editSaving = true;
   const submit = beanEditForm.querySelector('[type="submit"]');
   submit.disabled = beanEditFile.disabled = true;
   beanEditStatus.textContent = "儲存中…";
   try {
     const response = await fetch("/api/admin/products", {
-      method: "PATCH", headers: { ...authHeaders(), "content-type": "application/json" },
+      method: editingProduct.id ? "PATCH" : "POST", headers: { ...authHeaders(), "content-type": "application/json" },
       body: JSON.stringify({ ...values, id: editingProduct.id, image: preparedImage }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "儲存失敗");
     beanEditDialog.close();
-    await loadProductAvailability();
-    showBeanStatus(values.name + "的商品資料已更新。");
+    if(!editingProduct.id){beanSearch.value=values.name;beanFilter.value="true";}
+    if(await loadProductAvailability())showBeanStatus(values.name + (editingProduct.id ? " 已更新" : " 已上架"));
   } catch (error) {
     beanEditStatus.textContent = error.message;
   } finally {
@@ -1197,12 +1233,11 @@ async function loadProductAvailability() {
   try {
     const response = await fetch("/api/products", { cache: "no-store" });
     if (!response.ok) throw new Error("無法讀取商品狀態，請點「更新清單」重試。");
-    const { hidden, edits = {} } = await response.json();
+    const { hidden, items } = await response.json();
     const hiddenIds = new Set(hidden);
-    for (const original of catalogProducts) {
-      const product = { ...original, ...edits[original.id] };
+    for (const product of items.filter(p=>p.availability_managed)) {
       const row = document.createElement("li");
-      row.dataset.search = (product.name + " " + (product.englishName || "")).toLocaleLowerCase();
+      row.dataset.search = [product.name, product.englishName, product.infoZh, product.tastingNotes, product.categoryZh].join(" ").toLocaleLowerCase();
       const name = document.createElement("div");
       name.className = "bean-name";
       const image = document.createElement("img");
@@ -1214,7 +1249,12 @@ async function loadProductAvailability() {
       title.textContent = product.name;
       const state = document.createElement("span");
       state.className = "bean-state";
-      label.append(title, state);
+      const meta = document.createElement("small");
+      meta.textContent=product.categoryZh;
+      const price = document.createElement("div");
+      price.className="bean-price";
+      price.textContent="半磅 $"+product.halfPoundPrice+"　濾掛 $"+product.dripPrice;
+      label.append(title, state, meta, price);
       name.append(image, label);
       const button = document.createElement("button");
       button.type = "button";
@@ -1265,6 +1305,7 @@ async function loadProductAvailability() {
     }
     filterBeans();
     showBeanStatus("");
+    return true;
   } catch (error) {
     showBeanStatus(error.message, true);
   } finally {
