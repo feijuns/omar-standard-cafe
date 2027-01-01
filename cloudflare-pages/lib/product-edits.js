@@ -23,7 +23,7 @@ export function validateProductEdit(input) {
   if (input.image != null) {
     if (typeof input.image !== 'string' || input.image.length > 400000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.image)) throw new Error('圖片格式或大小有誤');
     const image = atob(input.image);
-    if (!(image.startsWith('RIFF') && image.slice(8,12) === 'WEBP')) throw new Error('請上傳有效圖片');
+    if (!image.startsWith('\xff\xd8\xff') && !(image.startsWith('RIFF') && image.slice(8,12) === 'WEBP')) throw new Error('請上傳有效圖片');
   }
   return details;
 }
