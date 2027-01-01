@@ -15,6 +15,14 @@ export async function readCatalog(db){
     seed.push({id:edit.id,order:seed.length+1,image:'./assets/logo-main-transparent.png'});
   }
   const catalog=buildCatalog(seed,availability,edits,initiallyHidden);
+  await db.prepare('CREATE TABLE IF NOT EXISTS catalog_order (id INTEGER PRIMARY KEY, ids TEXT NOT NULL)').run();
+  const order=await db.prepare('SELECT ids FROM catalog_order WHERE id=1').first();
+  if(order){
+    const ranks=new Map(JSON.parse(order.ids).map((id,i)=>[id,i]));
+    catalog.items.sort((a,b)=>(ranks.get(a.id)??Infinity)-(ranks.get(b.id)??Infinity));
+    let n=0;
+    for(const item of catalog.items)if(item.availability_managed)item.order=item.listed?++n:null;
+  }
   catalog.states=new Map(availability.map(row=>[row.product_id,row.listed]));
   return catalog;
 }

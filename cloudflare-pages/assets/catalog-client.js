@@ -43,6 +43,9 @@
       }
       if (server.listed) available.push(product);
     }
+    const ranks=new Map(payload.items.map((p,i)=>[p.product_id,i]));
+    for(const p of available)if(beanIds.has(p.id))p.order=byId.get(p.id).order;
+    available.sort((a,b)=>ranks.get(a.id)-ranks.get(b.id));
     return {revision:payload.revision, available};
   }
   function reconcileCart(cart, available, variantList) {

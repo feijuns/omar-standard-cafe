@@ -10,12 +10,30 @@ export async function onRequestPost({request,env}){
   if(token.length!==64 || await hash(token)!=='f3ecb2f3052a16b14fe8cb54a1a533872982f234c726521407d63b63552a6a6e')return error('商品發布連線尚未授權',403);
   if(Number(request.headers.get('content-length'))>450000)return error('圖片過大');
   const p=await request.json().catch(()=>null);
-  if(!p||!['check','publish'].includes(p.mode)||!/^[a-f0-9]{64}$/.test(p.link))return error('無效的商品資料');
+  if(!p||!['check','publish','order','unlist'].includes(p.mode)||p.mode!=='order'&&!/^[a-f0-9]{64}$/.test(p.link))return error('無效的商品資料');
   const db=env.DB;
   const catalog=await readCatalog(db);
+  if(p.mode==='order'){
+    if(!Array.isArray(p.rows)||!p.rows.length||p.rows.length>2000)return error('請確認排序');
+    const ids=[];
+    for(const row of p.rows){
+      const matched=catalog.items.filter(x=>x.availability_managed&&(row.knownId===x.id||(row.link&&x.hubKey===row.link)||(!row.knownId&&!x.hubKey&&key(x.name)===key(row.name))));
+      if(!matched.length)continue;
+      if(matched.length!==1||ids.includes(matched[0].id))return error('商品對應重複，請核對排序',409);
+      ids.push(matched[0].id);
+    }
+    if(!ids.length)return error('沒有對應商品');
+    await db.prepare('INSERT OR REPLACE INTO catalog_order(id,ids) VALUES(1,?)').bind(JSON.stringify(ids)).run();
+    return Response.json({count:ids.length});
+  }
   const matches=catalog.items.filter(x=>x.id===p.knownId||x.hubKey===p.link||key(x.name)===key(p.name));
   const old=matches[0];
   if(matches.length>1 || (p.knownId && old?.id!==p.knownId) || (old && (!old.availability_managed || (old.hubKey && old.hubKey!==p.link))))return error('商品編號與品名衝突，請先核對豆單。',409);
+  if(p.mode==='unlist'){
+    if(!old||key(old.name)!==key(p.name))return error('請核對官網品名',409);
+    await db.prepare('INSERT INTO product_availability(product_id,listed) VALUES(?,0) ON CONFLICT(product_id) DO UPDATE SET listed=0').bind(old.id).run();
+    return Response.json({id:old.id,listed:false,name:old.name});
+  }
   const id=old?.id||'bean-new-'+p.link.slice(0,32);
   const saved=await db.prepare('SELECT details,image FROM product_edits WHERE id=?').bind(id).first();
   const revision=await hash(JSON.stringify([id,old?.listed,saved?.details,saved?.image]));
