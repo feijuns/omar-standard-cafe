@@ -24,6 +24,8 @@ async function save({ request, env },create) {
     const id=create?'bean-new-'+crypto.randomUUID().replaceAll('-',''):input.id;
     const prev=catalog.items.find(x=>x.id===id);
     if(!create && !prev) return Response.json({error:'找不到商品'},{status:404});
+    if(prev?.hubKey)details.hubKey=prev.hubKey;
+    if(prev?.review && prev.hubKey)details.review=prev.review;
     details.categoryZh=input.categoryZh??prev?.categoryZh;
     if(!categories.includes(details.categoryZh)) return Response.json({error:'請選擇分類'},{status:400});
     if(catalog.items.some(x=>x.id!==id && key(x.name)===key(details.name))) return Response.json({error:'品名已存在，請直接編輯原豆款'},{status:409});

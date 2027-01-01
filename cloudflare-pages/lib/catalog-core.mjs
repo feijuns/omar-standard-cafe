@@ -2,7 +2,7 @@
 const label = ['\u5496\u5561\u8c46 / 227\u514b','\u5496\u5561\u8c46 / 114\u514b','\u6ffe\u639b / \u55ae\u5305','\u6ffe\u639b / \u888b\u88dd10\u5165','\u6ffe\u639b / \u76d2\u88dd10\u5165'];
 const bag='\u888b / \u7d9c\u5408\u6ffe\u639b',box='\u76d2 / \u7d9c\u5408\u6ffe\u639b';
 export const ASSORTED = [{id:'assorted-drip-10',name:'\u7d9c\u5408\u6ffe\u639b10\u5165',variants:[{id:'assorted10Bag',label:bag,price:380},{id:'assorted10Box',label:box,price:400}]},{id:'assorted-drip-32',name:'\u7d9c\u5408\u6ffe\u639b32\u5165',variants:[{id:'assorted32Bag',label:bag,price:1000}]}];
-const editable=['categoryZh','name','englishName','tastingNotes','recommendation','infoZh','infoEn','halfPoundPrice','dripPrice'];
+const editable=['hubKey','review','categoryZh','name','englishName','tastingNotes','recommendation','infoZh','infoEn','halfPoundPrice','dripPrice'];
 export class CatalogConflict extends Error {}
 const fail = message => {throw new CatalogConflict(message)};
 function uniqueRows(rows,key,allowed){const map=new Map();for(const row of rows){if(!allowed.has(row[key])||map.has(row[key]))fail('Unknown or duplicate '+key);map.set(row[key],row);}return map;}

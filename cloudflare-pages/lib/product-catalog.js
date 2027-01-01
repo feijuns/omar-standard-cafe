@@ -14,6 +14,8 @@ export async function readCatalog(db){
   for (const edit of edits.filter(e=>e.id.startsWith('bean-new-')).sort((a,b)=>a.seq-b.seq)) {
     seed.push({id:edit.id,order:seed.length+1,image:'./assets/logo-main-transparent.png'});
   }
-  return buildCatalog(seed,availability,edits,initiallyHidden);
+  const catalog=buildCatalog(seed,availability,edits,initiallyHidden);
+  catalog.states=new Map(availability.map(row=>[row.product_id,row.listed]));
+  return catalog;
 }
 export async function catalogResponse(db){return publicCatalog(await readCatalog(db));}
