@@ -37,7 +37,9 @@ export async function onRequestPost({request,env}){
   const id=old?.id||'bean-new-'+p.link.slice(0,32);
   const saved=await db.prepare('SELECT details,image FROM product_edits WHERE id=?').bind(id).first();
   const revision=await hash(JSON.stringify([id,old?.listed,saved?.details,saved?.image]));
-  const category=p.categoryZh||old?.categoryZh;
+  // When previewing a published product, keep its storefront category. An explicit
+  // choice in the publish dialog still takes priority on submission.
+  const category=p.mode==='check' && old?.categoryZh ? old.categoryZh : p.categoryZh||old?.categoryZh;
   if(p.mode==='check')return Response.json({id,revision,category,existing:old?{name:old.name,listed:old.listed,half:old.price_227g,drip:old.price_drip,image:old.image}:null});
   if(p.revision!==revision)return conflict();
   if(!['日曬 & 蜜處理','水洗 & 濕剝法','獨家配方'].includes(category))return error('請選擇商品分類');
