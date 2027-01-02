@@ -1,3 +1,4 @@
+import {writerAllowed} from '../../../lib/hub-writer.js';
 import {readCatalog} from '../../../lib/product-catalog.js';
 import {validateProductEdit} from '../../../lib/product-edits.js';
 const key=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[・．·‧\s]/g,'');
@@ -6,8 +7,7 @@ const error=(error,status=400)=>Response.json({error},{status});
 const conflict=()=>error('官網商品已有異動，請重新開啟核對。',409);
 
 export async function onRequestPost({request,env}){
-  const token=request.headers.get('x-catalog-publish')||'';
-  if(token.length!==64 || await hash(token)!=='f3ecb2f3052a16b14fe8cb54a1a533872982f234c726521407d63b63552a6a6e')return error('商品發布連線尚未授權',403);
+  if(!await writerAllowed(request,env,'catalog','f3ecb2f3052a16b14fe8cb54a1a533872982f234c726521407d63b63552a6a6e'))return error('商品發布連線尚未授權',403);
   if(Number(request.headers.get('content-length'))>450000)return error('圖片過大');
   const p=await request.json().catch(()=>null);
   if(!p||!['check','publish','order','unlist'].includes(p.mode)||p.mode!=='order'&&!/^[a-f0-9]{64}$/.test(p.link))return error('無效的商品資料');

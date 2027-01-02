@@ -1,10 +1,9 @@
-import { hash } from './members.js';
+import {writerAllowed} from './hub-writer.js';
 
 // A separate server-to-server credential; the raw key is kept in the hub's secrets.
 const DEFAULT_CONNECTION_HASH = 'c6f44e9b97e49c83bd9e936a0adc1876cca7721c89e8e52ffa550611d52c6780';
 export async function bindingAdmin(request, env) {
-  const token = request.headers.get('x-member-admin-token') || '';
-  return Boolean(token) && await hash(token) === String(env.MEMBER_ADMIN_TOKEN_SHA256 || DEFAULT_CONNECTION_HASH);
+  return writerAllowed(request,env,'members',String(env.MEMBER_ADMIN_TOKEN_SHA256 || DEFAULT_CONNECTION_HASH));
 }
 
 export async function ensureBindings(db) {
