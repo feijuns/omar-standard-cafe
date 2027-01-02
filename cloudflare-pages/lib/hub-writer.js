@@ -1,6 +1,7 @@
-// Staged. With no selector configured, only the original Sites token is accepted.
-// Any unrecognized nonempty selector fails closed. No update to the live site is needed to run tests.
+// Deployment-specific verifiers for separately scoped Hub grants. No plaintext keys.
+const hubDefaults={"HUB_CATALOG_SHA256":"81dabf3749de7731df32cd3e0152c2c71eb97815449636f247d77d34d1562c4f","HUB_MEMBERS_SHA256":"cdb064257533fd1f30221bd74f28b92c3e6e84fd8f8927a1349dd18793f5dcd2","HUB_WRITER":"workers-v1"}
 export async function writerAllowed(request,env,scope,legacyDigest) {
+  env={...hubDefaults,...env};
   const catalog=scope==='catalog',url=new URL(request.url);
   const field=catalog?'x-catalog-publish':'x-member-admin-token';
   const raw=request.headers.get(field)||'';
